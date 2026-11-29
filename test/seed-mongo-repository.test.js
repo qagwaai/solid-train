@@ -123,7 +123,12 @@ async function fixture() {
     fieldPolicy: { reviewStatus: 'complete' },
     sol: { bodies, markets },
     copperValeSeed: { bodies: [] },
-    npcs: { owners: sol.owners, busts: sol.busts },
+    npcs: {
+      owners: sol.owners.filter((owner) => markets.some((market) => market.marketId === owner.marketId)),
+      busts: sol.busts.filter((bust) =>
+        sol.owners.some((owner) => owner.npcId === bust.npcId &&
+          markets.some((market) => market.marketId === owner.marketId))),
+    },
     stars: catalogs.stars.filter((star) => star.systemId === 'sol'),
     solarSystems: catalogs.systems.filter((system) => system.id === 'sol'),
     delivery: { bodyIds: new Set(bodies.map((body) => body.id)),
@@ -268,6 +273,44 @@ test('later versions retain omitted models and gameplay fields', async () => {
   assert.equal(market.lastRestockAt, '2027-01-01T00:00:00.000Z');
   assert.deepEqual(market.shipListings, beforeListings);
   assert.equal(models.SolarSystem.rows.find((row) => row.id === 'sol').planetCount, 1);
+});
+
+test('a later version adds the Mars owner without changing existing gameplay records', async () => {
+  const { data, seed, models, log, create } = await fixture();
+  const sol = await buildSol();
+  const marsBody = sol.bodies.find((body) => body.id === 'sol-mars');
+  const marsMarket = sol.markets.find((market) => market.marketId === 'sol-mars-orbit');
+  data.sol.bodies.push(marsBody);
+  data.delivery.bodyIds.add(marsBody.id);
+  data.sol.markets.push(marsMarket);
+  data.delivery.marketRecords.set(marsMarket.marketId, marsMarket);
+  const first = create();
+  await first.getSuccessfulMarker();
+  await first.assertNoLegacySeedData();
+  await apply(first, data, seed, null);
+
+  const market = models.Market.rows.find((row) => row.marketId === 'sol-mars-orbit');
+  market.inventory[0].stock = 3;
+  const beforeMarket = copy(market);
+  const beforeOwner = copy(models.GameStateDocument.rows.find(
+    (row) => row.key === 'market-owner-state-v1').value.owners[0]);
+  const sal = sol.owners.find((owner) => owner.marketId === 'sol-mars-orbit');
+  data.npcs.owners.push(sal);
+  data.npcs.busts.push(sol.busts.find((bust) => bust.npcId === sal.npcId));
+  const secondSeed = { ...seed, version: '1.0.1', manifestSha256: 'b'.repeat(64) };
+  const second = create();
+  const previous = await second.getSuccessfulMarker();
+  const start = log.length;
+  await apply(second, data, secondSeed, previous);
+
+  assert.deepEqual(market, beforeMarket);
+  const owners = models.GameStateDocument.rows.find(
+    (row) => row.key === 'market-owner-state-v1').value.owners;
+  assert.deepEqual(owners.find((owner) => owner.npcId === beforeOwner.npcId), beforeOwner);
+  assert.equal(owners.find((owner) => owner.npcId === sal.npcId).name, 'Sal Rosenwood');
+  assert.ok(models.NpcBust.rows.some((bust) => bust.npcId === sal.npcId));
+  assert.equal(models.GameStateDocument.rows.find((row) => row.key === MARKER_KEY).value.version, '1.0.1');
+  assert.ok(!log.slice(start).some((entry) => entry[1] === 'marketId' || entry[1] === 'id'));
 });
 
 test('unowned collisions and invalid references fail before writes', async () => {

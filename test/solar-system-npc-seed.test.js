@@ -7,11 +7,11 @@ const {
   buildSeededNpcsForSolarSystem,
 } = require('../src/model/solar-system-npc-seed');
 
-test('buildSeededNpcsForSolarSystem returns Elias Fujimoto for sol', () => {
+test('buildSeededNpcsForSolarSystem returns authored Sol market owners', () => {
   const seeded = buildSeededNpcsForSolarSystem('sol', '2026-06-12T00:00:00.000Z');
 
   assert.equal(SOLAR_SYSTEM_NPC_SEED_VERSION, '2026-06-sol-v1');
-  assert.equal(seeded.length, 1);
+  assert.equal(seeded.length, 2);
   assert.deepEqual(seeded[0], {
     npcId: 'sol-belt-02-market-owner-elias-fujimoto',
     solarSystemId: 'sol',
@@ -58,6 +58,12 @@ test('buildSeededNpcsForSolarSystem returns Elias Fujimoto for sol', () => {
     },
     seededAt: '2026-06-12T00:00:00.000Z',
   });
+  assert.equal(seeded[1].npcId, 'sol-mars-orbit-market-owner-sal-rosenwood');
+  assert.equal(seeded[1].marketId, 'sol-mars-orbit');
+  assert.equal(seeded[1].marketName, 'Ares Orbital Shipyard');
+  assert.equal(seeded[1].locationName, 'Mars Orbital Market');
+  assert.equal(seeded[1].name, 'Sal Rosenwood');
+  assert.equal(seeded[1].seededAt, '2026-06-12T00:00:00.000Z');
 });
 
 test('buildSeededNpcsForSolarSystem returns empty for unsupported systems', () => {

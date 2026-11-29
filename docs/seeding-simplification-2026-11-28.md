@@ -427,6 +427,8 @@ Inventory and classify any remaining fields before implementation.
       was used.
 - [ ] Test a new version that adds records and changes approved fields while
       preserving position, stock, ledger, NPC credits and player data.
+  - [x] As a narrower first trial, upgrade 1.0.0 to 1.0.1 and add Sal's owner
+        and bust. The broader changed-field and preservation tests remain open.
 - [ ] Test orbit and trajectory updates against preserved snapshots: runtime
       calculations use the new model and checkpoint validation remains sound.
 - [ ] Test fill-missing behavior for absent and null values, preserving
@@ -446,10 +448,10 @@ Inventory and classify any remaining fields before implementation.
 
 ### Session closeout: 2026-11-28
 
-Implementation and development validation are sufficient to begin live
-gameplay testing, not production deployment. Unchecked validation items above
-remain outstanding; mock coverage does not substitute for a real newer-version
-package upgrade or broader gameplay/navigation testing.
+At this handoff, implementation and development validation were sufficient to
+begin live gameplay testing, not production deployment. No real newer-version
+upgrade had yet been performed; see the later 1.0.1 closeout below. Broader
+gameplay and navigation validation remains outstanding.
 
 - The owner ran an unchanged startup and then a clean full reseed. The latter
   committed v1.0.0 at `2026-11-29T04:03:36.266Z`, with 4,845 ownership
@@ -472,11 +474,11 @@ package upgrade or broader gameplay/navigation testing.
   backup. Its additional 30 bodies were non-catalog First Target gameplay
   asteroids in Sol: ten initial targets and twenty `sample-a` records.
   The owner confirmed these are gameplay information, not missing seed data.
-- **Current database at handoff:** the owner restored the legacy backup for
-  comparison. It has no `stellar-seed-successful-v1` marker and is not ready
-  for startup under the new coordinator. Keep Forge stopped until the owner
-  chooses a manual reset and reseed. No migration, deletion or further restore
-  was performed by the assistant.
+- **Database at this historical handoff:** the owner had restored the legacy
+  backup for comparison. It had no `stellar-seed-successful-v1` marker and was
+  not ready for startup under the new coordinator. No migration, deletion or
+  further restore was performed by the assistant at that handoff. This was
+  superseded by the 1.0.1 trial documented below.
 
 Validation performed:
 
@@ -494,8 +496,8 @@ Validation performed:
   persistence and full-candidate offline preflight.
 - The full server test file was stopped prematurely during an earlier run.
   The owner clarified that it was slow, not hung; a complete pass is not
-  claimed. No production-readiness or live higher-version upgrade result is
-  claimed.
+  claimed. No production-readiness or live higher-version upgrade was claimed
+  at that handoff.
 
 Manual clean-reseed procedure:
 
@@ -506,6 +508,53 @@ Manual clean-reseed procedure:
 4. Leave the approved complete ZIP in `SEED_PACKAGE_DIRECTORY`, then run
    `npm run start`. Wait for the successful package message and listening
    message. No SHA entry or package-version change is needed for an empty DB.
+
+### Session closeout: 2026-11-29, first 1.0.1 upgrade
+
+The owner chose Sal Rosenwood as the owner of Ares Orbital Shipyard
+(`sol-mars-orbit`), using existing NPC owner and bust fields. The trial focused
+on loading Sal through a complete 1.0.1 package while preserving Elias and
+gameplay data and retaining the coordinator's existing safeguards.
+
+Offline preparation subsequently added Sal to the authored Sol NPC definitions
+and built a complete 1.0.1 candidate in session storage, outside the active
+seed directory. Digest verification passed. Compared with the installed
+1.0.0 package, only the NPC component differs: Sal's owner and bust were
+added, and the existing owner and bust are unchanged. This package comparison
+does not establish which writes the current database will need.
+
+Validation before installation:
+
+- `node --test test\solar-system-npc-seed.test.js test\npc-seeding-context.test.js test\context-bootstrap-service.test.js test\seed-package-components.test.js test\seed-startup-coordinator.test.js test\seed-mongo-repository.test.js`
+  passed: 69 tests; the optional full-candidate preflight was skipped. A mock
+  upgrade added Sal while retaining existing market and owner data.
+- Targeted ESLint and `npm run typecheck` passed. Package verification passed
+  for all 14 components.
+
+The owner then authorized the live trial. With Forge stopped, a read-only
+check confirmed the 1.0.0 marker matched the installed package and that Mars
+had no owner. The verified 1.0.1 package was installed and startup reported
+a successful apply at 2026-11-29T23:08:34Z; the health endpoint returned 200.
+The successful marker matches 1.0.1, and Sal's owner and bust are present.
+Before-and-after hashes of the Mars market and Elias owner records matched.
+The startup logged 4,845 new ownership partitions; seed-write monitoring and
+an unchanged 1.0.1 restart were not performed, and these checks do not prove
+preservation of every gameplay record. Forge was left running. At this
+handoff, both 1.0.0 and 1.0.1 packages were installed in the configured seed
+directory, and the database marker was 1.0.1; no reset was performed. This one
+startup took approximately 5 minutes 23 seconds from package validation to
+the successful-apply log, not a performance guarantee.
+
+**Future work:** review the cost and semantics of comparing a complete new
+package with the current database. The current coordinator compares against
+MongoDB, not every intervening package; it can also reconcile seed-managed
+database differences unrelated to a change between package versions. Its
+successful marker records a completed apply, not proof that every record
+remains unchanged. Decide whether future updates should instead apply a
+version-to-version delta, how to handle database drift and conflicts, and how
+to preserve safety when versions are skipped. Measure before choosing an
+optimization; no performance result or alternative design is approved yet.
+Complete packages allow skipping intermediate versions.
 
 ## 6. Out of scope
 

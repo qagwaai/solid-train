@@ -87,20 +87,31 @@ listening. An unchanged successful version uses the saved marker without
 reapplying seed data. Existing player data, market gameplay state and records
 omitted from newer packages are retained.
 
+For a newer version, the coordinator validates the complete package and
+compares it with MongoDB; it does not apply each intermediate version. It
+may reconcile approved seed-managed fields that differ in the database even
+when those fields did not change between package versions. The successful
+marker records a completed apply, not ongoing integrity of every seed record.
+
 When a package needs applying, startup logs 0% followed by progress in 10% increments for
 delivery and archived-schema checks, preflight checks, and seed application
 categories. Percentages count processed records or files, not the entire
 startup; small categories may skip milestones and empty categories report only 0%.
 An unchanged package takes the fast path without those progress messages.
 
-Prepare a new complete package offline using the accepted non-Sol input archive:
+Prepare a new complete package offline in a staging directory outside the
+active seed directory, using the accepted non-Sol input archive. Choose a
+version higher than any already used; `1.0.2` here is only an example:
 
 ```powershell
-python scripts\prepare-seed-package.py prepare --input "C:\path\to\non-sol-universe-v1.zip" --output "C:\path\to\seed\seed-package-v1.0.1.zip" --version 1.0.1
-python scripts\prepare-seed-package.py verify --archive "C:\path\to\seed\seed-package-v1.0.1.zip"
+python scripts\prepare-seed-package.py prepare --input "C:\path\to\non-sol-universe-v1.zip" --output "C:\path\to\staging\seed-package-v1.0.2.zip" --version 1.0.2
+python scripts\prepare-seed-package.py verify --archive "C:\path\to\staging\seed-package-v1.0.2.zip"
 ```
 
-Copy the verified package to each environment's configured seed directory.
+Stop Forge and other seed or gameplay writers before the upgrade. Copy the
+verified complete package to each environment's configured seed directory,
+verify the copy, and then start Forge. Do not start it while a package is being
+copied: startup automatically selects the highest available version.
 Never replace the contents of an already-used version; create a higher version.
 Startup rejects downgrades, changed same-version manifests, invalid packages
 and seed failures. A failed apply can leave partial writes without a success

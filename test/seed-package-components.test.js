@@ -13,7 +13,7 @@ const { MARKET_CATALOG } = require('../src/model/market-catalog');
 const { buildSeededNpcsForSolarSystem } = require('../src/model/solar-system-npc-seed');
 const { sha256 } = require('../src/model/copper-vale-catalog-reconciliation');
 
-test('Sol includes initialized markets and both authored NPC records', async () => {
+test('Sol includes initialized markets and authored NPC owner and bust records', async () => {
   const sol = await buildSol();
   assert.equal(sol.bodies.length, 5135);
   assert.equal(sol.markets.length, 14);
@@ -28,15 +28,17 @@ test('Sol includes initialized markets and both authored NPC records', async () 
       assert.equal(market.spatial.epochMs, host.spatial.epochMs);
     }
   }
-  const [npc] = buildSeededNpcsForSolarSystem('sol', EPOCH);
-  assert.equal(sol.owners.length, 1);
-  assert.equal(sol.busts.length, 1);
-  assert.equal(sol.owners[0].npcId, npc.npcId);
-  assert.deepEqual(sol.owners[0].credits, npc.credits);
-  assert.deepEqual(sol.busts[0].descriptor, npc.descriptor);
-  assert.equal(sol.busts[0].deterministicSeed, npc.deterministicSeed);
-  assert.equal(sol.busts[0].createdAt, EPOCH);
-  assert.equal(sol.busts[0].updatedAt, EPOCH);
+  const npcs = buildSeededNpcsForSolarSystem('sol', EPOCH);
+  assert.equal(sol.owners.length, 2);
+  assert.equal(sol.busts.length, 2);
+  for (const [index, npc] of npcs.entries()) {
+    assert.equal(sol.owners[index].npcId, npc.npcId);
+    assert.deepEqual(sol.owners[index].credits, npc.credits);
+    assert.deepEqual(sol.busts[index].descriptor, npc.descriptor);
+    assert.equal(sol.busts[index].deterministicSeed, npc.deterministicSeed);
+    assert.equal(sol.busts[index].createdAt, EPOCH);
+    assert.equal(sol.busts[index].updatedAt, EPOCH);
+  }
 });
 
 test('Copper Vale separately builds linked reviewed baseline and density', () => {
