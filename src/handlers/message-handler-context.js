@@ -186,6 +186,7 @@ defineDelegatedMethods(MessageHandlerContext.prototype, celestialOperationsServi
 defineDelegatedMethods(MessageHandlerContext.prototype, marketOperationsService, [
   'cacheMarket',
   'getMarket',
+  'getMarketAsync',
   'getMarketWithOwnerProfileAsync',
   'applyMarketRestock',
   'getMarketsAsync',

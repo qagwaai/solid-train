@@ -23,6 +23,13 @@ async function getMarkets(ctx, Market, query = {}) {
   }
 }
 
+async function getMarketById(ctx, Market, marketId, solarSystemId = '') {
+  const id = ctx.toNonEmptyString(marketId);
+  const system = ctx.toNonEmptyString(solarSystemId).toLowerCase();
+  if (!id) return null;
+  return Market.findOne({ marketId: id, ...(system ? { solarSystemId: system } : {}) }).lean();
+}
+
 /**
  * Market counts for every solar system in one grouped query (D51).
  * @returns {Promise<Map<string, number>>} lowercase solarSystemId ? count
@@ -41,5 +48,6 @@ async function getMarketCountsBySolarSystem(ctx, Market) {
 
 module.exports = {
   getMarketCountsBySolarSystem,
+  getMarketById,
   getMarkets,
 };

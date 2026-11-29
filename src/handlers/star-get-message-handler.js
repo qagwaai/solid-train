@@ -3,6 +3,7 @@
 const { STAR_GET_RESPONSE_EVENT } = require('../model/star-get');
 const { getStarEntryByHygId, getStarEntryByStarId } = require('../model/star-catalog');
 const { attachRequestId } = require('./handler-utils');
+const { publicCatalogRecord } = require('./context/seeded-catalog-read');
 
 class StarGetMessageHandler {
   constructor(context) {
@@ -41,9 +42,13 @@ class StarGetMessageHandler {
     }
 
     // starId wins when both are sent (D54).
-    const star = requestedStarId
-      ? getStarEntryByStarId(requestedStarId)
-      : getStarEntryByHygId(requestedHygId);
+    const star = this.context.versionedSeeding
+      ? publicCatalogRecord(requestedStarId
+        ? await this.context.databaseService.getStarByStarId(requestedStarId)
+        : await this.context.databaseService.getStarByHygId(requestedHygId))
+      : requestedStarId
+        ? getStarEntryByStarId(requestedStarId)
+        : getStarEntryByHygId(requestedHygId);
     if (!star) {
       return attachRequestId(
         {

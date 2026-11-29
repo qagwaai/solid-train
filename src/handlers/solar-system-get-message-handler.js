@@ -4,6 +4,7 @@ const { SOLAR_SYSTEM_GET_RESPONSE_EVENT } = require('../model/solar-system-get')
 const { getSolarSystemById } = require('../model/solar-system-registry');
 const { attachRequestId } = require('./handler-utils');
 const { getNavigationStateAsync } = require('./context/navigation-state-service');
+const { publicCatalogRecord } = require('./context/seeded-catalog-read');
 const { estimateFromNavigationState } = require('./context/navigation-route-estimate-service');
 const {
   validatePredictionRequest,
@@ -102,7 +103,9 @@ class SolarSystemGetMessageHandler {
       );
     }
 
-    const summary = getSolarSystemById(solarSystemId);
+    const summary = this.context.versionedSeeding
+      ? publicCatalogRecord(await this.context.databaseService.getSolarSystemById(solarSystemId))
+      : getSolarSystemById(solarSystemId);
     if (!summary) {
       return attachRequestId(
         {
@@ -164,24 +167,28 @@ class SolarSystemGetMessageHandler {
       }
     }
 
-    // Seed on demand if the system has not been materialized yet (idempotent).
-    const seeded = await this.context.seedSolarSystemCelestialBodiesAsync({ solarSystemId, asOf });
-    if (seeded?.success === false) {
-      return attachRequestId(
-        {
-          success: false,
-          message: seeded.message || 'Solar system celestial seeding failed',
-          reason: seeded.reason,
-          playerName: player.playerName,
-          solarSystemId,
-        },
-        payload
-      );
+    if (!this.context.versionedSeeding) {
+      const seeded = await this.context.seedSolarSystemCelestialBodiesAsync({ solarSystemId, asOf });
+      if (seeded?.success === false) {
+        return attachRequestId(
+          {
+            success: false,
+            message: seeded.message || 'Solar system celestial seeding failed',
+            reason: seeded.reason,
+            playerName: player.playerName,
+            solarSystemId,
+          },
+          payload
+        );
+      }
     }
 
     // Canonical reads preserve stored classification, catalog provenance and
     // estimates. Viewer defaults and scalar selection belong to the consumer.
-    const bodies = await this.context.getCelestialBodiesAsync({ solarSystemId });
+    const bodies = await this.context.getCelestialBodiesAsync({
+      solarSystemId,
+      ...(this.context.versionedSeeding ? { strict: true } : {}),
+    });
     const stars = bodies.filter((body) => body.bodyType === 'star');
     const materializedSummary = {
       ...summary,

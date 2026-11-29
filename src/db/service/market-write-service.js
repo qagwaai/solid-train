@@ -82,7 +82,67 @@ async function upsertMarket(ctx, Market, CelestialBody, marketData) {
   }
 }
 
+async function updateMarketInventory(Market, before, after) {
+  if (!Array.isArray(before.inventory) || !Array.isArray(after.inventory) ||
+      before.inventory.length !== after.inventory.length) {
+    throw new Error('Invalid market inventory update');
+  }
+  const ids = new Set(before.inventory.map((item) => item.itemId));
+  if (ids.size !== before.inventory.length || ids.has('') || ids.has(undefined)) {
+    throw new Error('Invalid or duplicate market inventory identity');
+  }
+  const conditions = [
+    { inventory: { $size: before.inventory.length } },
+    ...before.inventory.map((item) => ({
+      inventory: { $elemMatch: {
+        itemId: item.itemId, stock: item.stock, maxStock: item.maxStock,
+        restockPerInterval: item.restockPerInterval,
+      } },
+    })),
+  ];
+  const set = { lastRestockAt: after.lastRestockAt };
+  const arrayFilters = [];
+  for (let i = 0; i < before.inventory.length; i++) {
+    const previous = before.inventory[i];
+    const next = after.inventory[i];
+    if (previous.itemId !== next.itemId || !Number.isFinite(next.stock) ||
+        next.stock < 0 || next.stock > previous.maxStock) {
+      throw new Error('Invalid market inventory change');
+    }
+    if (previous.stock !== next.stock) {
+      const name = `item${i}`;
+      set[`inventory.$[${name}].stock`] = next.stock;
+      arrayFilters.push({ [`${name}.itemId`]: previous.itemId });
+    }
+  }
+  const result = await Market.findOneAndUpdate(
+    {
+      marketId: before.marketId,
+      solarSystemId: before.solarSystemId,
+      lastRestockAt: before.lastRestockAt,
+      restockIntervalMinutes: before.restockIntervalMinutes,
+      $and: conditions,
+    },
+    { $set: set },
+    { returnDocument: 'after', runValidators: true, ...(arrayFilters.length ? { arrayFilters } : {}) }
+  );
+  if (!result) throw new Error('Market inventory changed concurrently or no longer exists');
+  return result.toObject();
+}
+
+async function appendMarketLedger(Market, marketId, solarSystemId, entry) {
+  const result = await Market.findOneAndUpdate(
+    { marketId, solarSystemId, 'ledger.transactionId': { $ne: entry.transactionId } },
+    { $push: { ledger: entry } },
+    { returnDocument: 'after', runValidators: true }
+  );
+  if (!result) throw new Error('Market ledger update conflicted or market no longer exists');
+  return result.toObject();
+}
+
 module.exports = {
   upsertMarket,
+  updateMarketInventory,
+  appendMarketLedger,
   validateStationPlacementHosts,
 };

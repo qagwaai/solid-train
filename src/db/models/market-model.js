@@ -146,6 +146,11 @@ function createMarketModelArtifacts({ mongoose, spatialStateSchema }) {
         type: String,
         required: true,
       },
+      tier: {
+        type: Number,
+        min: 1,
+        default: undefined,
+      },
       quantity: {
         type: Number,
         required: true,
@@ -318,6 +323,16 @@ function createMarketModelArtifacts({ mongoose, spatialStateSchema }) {
       },
       stationPlacement: {
         type: stationPlacementSchema,
+        default: undefined,
+      },
+      provenance: {
+        type: new mongoose.Schema(
+          {
+            origin: { type: String, required: true },
+            policyVersion: { type: String, required: true },
+          },
+          { _id: false }
+        ),
         default: undefined,
       },
       isStarterMarket: {

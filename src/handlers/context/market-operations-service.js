@@ -38,8 +38,22 @@ function getMarket(ctx, marketId, solarSystemId = '') {
   return allMarkets.find((market) => market.marketId === normalizedMarketId) || null;
 }
 
+async function getMarketAsync(ctx, marketId, solarSystemId = '') {
+  if (!ctx.versionedSeeding) return getMarket(ctx, marketId, solarSystemId);
+  if (typeof ctx.databaseService?.getMarketById !== 'function') {
+    throw new Error('Market storage is unavailable');
+  }
+  const persisted = await ctx.databaseService.getMarketById(marketId, solarSystemId);
+  if (!persisted) {
+    const cached = getMarket(ctx, marketId, solarSystemId);
+    if (cached) ctx.marketsByKey.delete(buildMarketKey(cached.marketId, cached.solarSystemId));
+    return null;
+  }
+  return cacheMarket(ctx, persisted);
+}
+
 async function getMarketWithOwnerProfileAsync(ctx, marketId, solarSystemId = '') {
-  const market = getMarket(ctx, marketId, solarSystemId);
+  const market = await getMarketAsync(ctx, marketId, solarSystemId);
   if (!market) {
     return null;
   }
@@ -144,6 +158,7 @@ async function getMarketLedgerAsync(ctx, query = {}) {
 module.exports = {
   cacheMarket,
   getMarket,
+  getMarketAsync,
   getMarketWithOwnerProfileAsync,
   applyMarketRestock,
   getMarketsAsync,

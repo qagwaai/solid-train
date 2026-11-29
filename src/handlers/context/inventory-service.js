@@ -186,7 +186,7 @@ async function deleteItemsAsync(ctx, itemIds) {
   }
 }
 
-async function updateItemAsync(ctx, itemId, updates) {
+async function updateItemAsync(ctx, itemId, updates, options = {}) {
   const normalizedItemId = ctx.toNonEmptyString(itemId);
   if (!normalizedItemId) {
     return null;
@@ -198,6 +198,16 @@ async function updateItemAsync(ctx, itemId, updates) {
   }
 
   const updatedItem = ctx.normalizeItem({ ...existing, ...updates });
+  if (options.strict) {
+    if (!ctx.databaseService) throw new Error('Item storage is unavailable');
+    const stored = await ctx.withDb('updating item in DB', (databaseService) =>
+      databaseService.updateItemById(normalizedItemId, updatedItem)
+    );
+    if (!stored) throw new Error('Item update did not find the persisted item');
+    const normalized = ctx.normalizeItem(stored);
+    ctx.itemsById.set(normalizedItemId, normalized);
+    return normalized;
+  }
   ctx.itemsById.set(normalizedItemId, updatedItem);
 
   if (ctx.toNonEmptyString(updatedItem?.itemType) === 'hull-patch-kit') {
@@ -227,7 +237,9 @@ async function getItemsByContainerAsync(ctx, containerType, containerId, options
       item.container?.containerId === normalizedContainerId
   );
 
-  const itemsFromDb = await ctx.withDbOrNull(
+  if (options.strict && !ctx.databaseService) throw new Error('Item storage is unavailable');
+  const read = options.strict ? ctx.withDb.bind(ctx) : ctx.withDbOrNull.bind(ctx);
+  const itemsFromDb = await read(
     'fetching items by container from DB',
     (databaseService) =>
       databaseService.getItemsByContainer(normalizedContainerType, normalizedContainerId)
@@ -245,8 +257,10 @@ async function getItemsByContainerAsync(ctx, containerType, containerId, options
     }
     const mergedById = new Map();
 
-    for (const item of cachedMatches) {
-      mergedById.set(item.id, ctx.normalizeItem(item));
+    if (!options.strict) {
+      for (const item of cachedMatches) {
+        mergedById.set(item.id, ctx.normalizeItem(item));
+      }
     }
 
     for (const item of dbItems) {
@@ -277,6 +291,7 @@ async function getItemsByContainerAsync(ctx, containerType, containerId, options
     return [...mergedById.values()];
   }
 
+  if (options.strict) throw new Error('Item storage returned no container inventory');
   const normalizedCachedMatches = cachedMatches.map((item) => ctx.normalizeItem(item));
   const ownerContext = await resolveShipContainerOwnerContextAsync(
     ctx,

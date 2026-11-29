@@ -76,7 +76,7 @@ function assertSpatial(spatial) {
     reject('POSITION_INVALID', 'A position is not a finite km vector');
 }
 
-function assertOrbit(orbit, station = false) {
+function assertOrbit(orbit, station = false, allowCircularStation = false) {
   if (
     !orbit ||
     !ORBIT_NUMBERS.every((key) => Number.isFinite(orbit[key])) ||
@@ -90,6 +90,111 @@ function assertOrbit(orbit, station = false) {
     reject(
       'EVALUATION_UNSUPPORTED',
       'The source lacks supported finite elliptical orbital elements'
+    );
+  }
+  if (
+    station &&
+    allowCircularStation &&
+    (!['elliptical', 'circular'].includes(orbit.orbitType) ||
+      typeof orbit.anchorBodyId !== 'string' ||
+      !orbit.anchorBodyId.trim() ||
+      (orbit.orbitType === 'circular' && orbit.eccentricity !== 0))
+  ) {
+    reject(
+      'EVALUATION_UNSUPPORTED',
+      'The station trajectory must be a supported circular or elliptical orbit'
+    );
+  }
+}
+
+function celestialSeedModelRevision(body) {
+  return revision({
+    id: body?.id,
+    catalogId: body?.catalogId,
+    catalogIdentity: body?.catalogIdentity ?? null,
+    isCatalogBody: body?.isCatalogBody,
+    sourceScanId: body?.sourceScanId,
+    createdByCharacterId: body?.createdByCharacterId,
+    bodyType: body?.bodyType,
+    parentBodyId: body?.parentBodyId ?? null,
+    orbitalElements: body?.orbitalElements ?? null,
+    spatial: {
+      solarSystemId: body?.spatial?.solarSystemId,
+      frame: body?.spatial?.frame,
+    },
+  });
+}
+
+function marketSeedModelRevision(market) {
+  return revision({
+    marketId: market?.marketId,
+    solarSystemId: market?.solarSystemId,
+    siteType: market?.siteType,
+    parentCelestialBodyId: market?.parentCelestialBodyId ?? null,
+    stationPlacement: market?.stationPlacement ?? null,
+    trajectory: market?.trajectory ?? null,
+    spatial: {
+      solarSystemId: market?.spatial?.solarSystemId,
+      frame: market?.spatial?.frame,
+    },
+  });
+}
+
+function assertEvidenceMap(value, label) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    reject('SOURCE_UNVERIFIED', `Committed seed evidence is missing ${label} model revisions`);
+  }
+  for (const [id, digest] of Object.entries(value)) {
+    if (!id || typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest)) {
+      reject('SOURCE_UNVERIFIED', `Committed seed evidence has an invalid ${label} revision`);
+    }
+  }
+}
+
+/**
+ * Coordinator evidence contract (no event timestamp is a trust signal):
+ * {
+ *   status: 'committed', packageId, version, manifestSha256,
+ *   celestialModels: { [id]: celestialSeedModelRevision(committedBody) },
+ *   marketModels: { [marketId]: marketSeedModelRevision(committedMarket) }
+ * }
+ * Attach this only after validated models and the successful package marker
+ * have both been committed. The projections exclude spatial.positionKm and
+ * spatial.epochMs; orbital/trajectory reference epochs remain committed model data.
+ */
+function committedSeedModelEvidence(ctx) {
+  if (ctx.versionedSeeding !== true) return null;
+  const evidence = ctx.committedSeedModelEvidence;
+  if (
+    !ctx.databaseService ||
+    !evidence ||
+    evidence.status !== 'committed' ||
+    typeof evidence.packageId !== 'string' ||
+    !evidence.packageId.trim() ||
+    typeof evidence.version !== 'string' ||
+    !evidence.version.trim() ||
+    typeof evidence.manifestSha256 !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(evidence.manifestSha256)
+  ) {
+    reject(
+      'SOURCE_UNVERIFIED',
+      'Versioned navigation requires committed package model evidence and database-backed sources'
+    );
+  }
+  assertEvidenceMap(evidence.celestialModels, 'celestial');
+  assertEvidenceMap(evidence.marketModels, 'market');
+  return evidence;
+}
+
+function assertCommittedModel(evidence, collection, id, actualRevision, label) {
+  if (
+    !evidence ||
+    !Object.hasOwn(evidence[collection] || {}, id) ||
+    evidence[collection][id] !== actualRevision
+  ) {
+    reject(
+      'SOURCE_UNVERIFIED',
+      `Persisted ${label} '${id}' does not match committed seed model evidence`
     );
   }
 }
@@ -166,10 +271,26 @@ function ownedShip(ctx, snapshot, playerName, shipId) {
 }
 
 function evaluator(ctx, snapshot, targetEpochMs) {
+  const seedEvidence = committedSeedModelEvidence(ctx);
+  const versionedSeeds = Boolean(seedEvidence);
   const bodies = new Map();
+  const modelCatalog = new Map(CATALOG);
   for (const body of snapshot.bodies) {
     if (bodies.has(body.id)) reject('SOURCE_UNVERIFIED', 'Duplicate celestial source identities');
     bodies.set(body.id, body);
+  }
+  if (versionedSeeds) {
+    for (const [id, entry] of CATALOG) {
+      const body = bodies.get(id);
+      if (!body) continue;
+      modelCatalog.set(id, {
+        ...entry,
+        bodyType: body.bodyType,
+        parentBodyId: body.parentBodyId || null,
+        orbit: body.orbitalElements ? { ...body.orbitalElements } : null,
+        positionKmAtTimestamp: undefined,
+      });
+    }
   }
   const validated = new Set();
   const dependencies = new Map();
@@ -192,8 +313,8 @@ function evaluator(ctx, snapshot, targetEpochMs) {
     }
     assertSpatial(body.spatial);
     if (
-      body.bodyType !== entry.bodyType ||
-      body.parentBodyId !== entry.parentBodyId ||
+      (!versionedSeeds && body.bodyType !== entry.bodyType) ||
+      (!versionedSeeds && body.parentBodyId !== entry.parentBodyId) ||
       body.catalogId !== id ||
       body.isCatalogBody !== true ||
       body.sourceScanId !== 'catalog' ||
@@ -205,7 +326,39 @@ function evaluator(ctx, snapshot, targetEpochMs) {
         `Celestial source '${id}' is not a supported active catalog record`
       );
     }
-    if (entry.orbit) {
+    if (versionedSeeds) {
+      assertCommittedModel(
+        seedEvidence,
+        'celestialModels',
+        id,
+        celestialSeedModelRevision(body),
+        'celestial'
+      );
+    }
+    if (versionedSeeds) {
+      if (
+        !['star', 'planet', 'moon', 'dwarf-planet', 'tno'].includes(body.bodyType) ||
+        !Object.hasOwn(body, 'parentBodyId') ||
+        (body.parentBodyId !== null && typeof body.parentBodyId !== 'string') ||
+        (id === 'sol-sun' && body.parentBodyId !== null) ||
+        (id !== 'sol-sun' && body.parentBodyId === null) ||
+        (body.parentBodyId != null &&
+          (typeof body.parentBodyId !== 'string' ||
+            body.parentBodyId === id ||
+            !CATALOG.has(body.parentBodyId)))
+      ) {
+        reject('SOURCE_UNVERIFIED', `Celestial source '${id}' has an unsupported parent or type`);
+      }
+      if (id === 'sol-sun') {
+        if (body.orbitalElements != null) {
+          reject('EVALUATION_UNSUPPORTED', 'The Sol root source cannot have an orbital model');
+        }
+      } else if (body.orbitalElements) {
+        assertOrbit(body.orbitalElements);
+      } else {
+        reject('EVALUATION_UNSUPPORTED', `Celestial source '${id}' has no supported orbital model`);
+      }
+    } else if (entry.orbit) {
       assertOrbit(body.orbitalElements);
       const expectedAnchor =
         CATALOG.get(entry.parentBodyId)?.bodyType === 'star' ? null : entry.parentBodyId;
@@ -222,10 +375,23 @@ function evaluator(ctx, snapshot, targetEpochMs) {
       reject('EVALUATION_UNSUPPORTED', `Celestial source '${id}' has no supported orbital model`);
     }
     visiting.add(id);
-    if (entry.parentBodyId) verify(entry.parentBodyId, visiting);
+    const parentBodyId = versionedSeeds ? body.parentBodyId : entry.parentBodyId;
+    if (parentBodyId) verify(parentBodyId, visiting);
     visiting.delete(id);
-    const expected = computeAbsolutePositionKm(entry, body.spatial.epochMs, new Map(), CATALOG);
-    if (!vector(expected) || !samePosition(expected, body.spatial.positionKm)) {
+    if (versionedSeeds && body.orbitalElements) {
+      const parent = parentBodyId ? bodies.get(parentBodyId) : null;
+      const expectedAnchor = parent?.bodyType === 'star' ? null : parentBodyId || null;
+      if ((body.orbitalElements.anchorBodyId || null) !== expectedAnchor) {
+        reject('SOURCE_UNVERIFIED', `Celestial source '${id}' has an inconsistent orbital host`);
+      }
+    }
+    const expected = computeAbsolutePositionKm(
+      modelCatalog.get(id),
+      body.spatial.epochMs,
+      new Map(),
+      modelCatalog
+    );
+    if (!vector(expected) || (!versionedSeeds && !samePosition(expected, body.spatial.positionKm))) {
       reject(
         'SOURCE_UNVERIFIED',
         `Celestial source '${id}' does not match its stored position epoch`
@@ -237,10 +403,10 @@ function evaluator(ctx, snapshot, targetEpochMs) {
   function bodyPosition(id) {
     verify(id);
     const positionKm = computeAbsolutePositionKm(
-      CATALOG.get(id),
+      modelCatalog.get(id),
       targetEpochMs,
       positionCache,
-      CATALOG
+      modelCatalog
     );
     if (!vector(positionKm)) reject('POSITION_INVALID', 'Evaluated body position is not finite');
     return { bodyId: id, positionKm, sourceEpochMs: bodies.get(id).spatial.epochMs };
@@ -262,9 +428,19 @@ function evaluator(ctx, snapshot, targetEpochMs) {
         'Only bundled Sol orbital station trajectories are supported'
       );
     }
+    if (versionedSeeds) {
+      assertCommittedModel(
+        seedEvidence,
+        'marketModels',
+        marketId,
+        marketSeedModelRevision(market),
+        'market'
+      );
+    }
     const orbit = market.trajectory.orbit;
-    assertOrbit(orbit, true);
+    assertOrbit(orbit, true, versionedSeeds);
     if (
+      !versionedSeeds &&
       ['anchorBodyId', 'orbitType', ...ORBIT_NUMBERS, 'epoch'].some(
         (key) => orbit[key] !== seed.trajectory.orbit[key]
       )
@@ -274,6 +450,7 @@ function evaluator(ctx, snapshot, targetEpochMs) {
         'The station trajectory does not match its exact bundled anchor/model'
       );
     }
+    if (versionedSeeds) assertSpatial(market.spatial);
     let placement;
     try {
       placement = normalizeStationPlacement(market.stationPlacement, market.trajectory);
@@ -288,14 +465,38 @@ function evaluator(ctx, snapshot, targetEpochMs) {
         !['body-orbit', 'stellar-orbit'].includes(placement.kind) ||
         placement.primaryBodyId !== orbit.anchorBodyId ||
         (placement.kind === 'stellar-orbit' &&
-          CATALOG.get(orbit.anchorBodyId)?.bodyType !== 'star'))
+          (versionedSeeds
+            ? bodies.get(orbit.anchorBodyId)?.bodyType
+            : CATALOG.get(orbit.anchorBodyId)?.bodyType) !== 'star') ||
+        (versionedSeeds &&
+          placement.kind === 'body-orbit' &&
+          bodies.get(orbit.anchorBodyId)?.bodyType === 'star'))
     ) {
       reject(
         'STATION_PLACEMENT_UNSUPPORTED',
         'The station placement has no supported active exact-host evaluator'
       );
     }
+    if (
+      versionedSeeds &&
+      market.parentCelestialBodyId != null &&
+      market.parentCelestialBodyId !== orbit.anchorBodyId
+    ) {
+      reject('STATION_HOST_UNVERIFIED', 'The station parent and trajectory host do not match');
+    }
     const host = bodyPosition(orbit.anchorBodyId);
+    const hostRadius = CATALOG.get(orbit.anchorBodyId)?.physical?.meanRadiusKm;
+    if (
+      versionedSeeds &&
+      Number.isFinite(hostRadius) &&
+      orbit.semiMajorAxisKm * (1 - orbit.eccentricity) <= hostRadius &&
+      !(sameSeedStationOrbit(marketId, orbit) && invalidStation(marketId))
+    ) {
+      reject(
+        'STATION_PLACEMENT_UNSUPPORTED',
+        'The updated station trajectory intersects its host catalog mean-radius profile'
+      );
+    }
     dependencies.set(`station:${marketId}`, market);
     return {
       marketId,
@@ -325,7 +526,7 @@ function evaluator(ctx, snapshot, targetEpochMs) {
     }
     function catalogBody(id) {
       requireDependency(id);
-      return CATALOG.get(id);
+      return modelCatalog.get(id);
     }
     const marketId = state.destination.marketId;
     const orbit = requireDependency(`station:${marketId}`).trajectory.orbit;
@@ -333,7 +534,7 @@ function evaluator(ctx, snapshot, targetEpochMs) {
       keplerChainSpeedBound(orbit.anchorBodyId, catalogBody) + keplerSpeedBound(orbit, true);
     function bodyAt(id, epochMs, cache) {
       requireDependency(id);
-      return computeAbsolutePositionKm(CATALOG.get(id), epochMs, cache, CATALOG);
+      return computeAbsolutePositionKm(modelCatalog.get(id), epochMs, cache, modelCatalog);
     }
     return {
       speedBoundKmPerSec: destinationBound,
@@ -364,7 +565,7 @@ function evaluator(ctx, snapshot, targetEpochMs) {
           'Prediction dependencies changed'
         );
       }
-      return CATALOG.get(id);
+      return modelCatalog.get(id);
     }
     return {
       candidate: {
@@ -375,7 +576,7 @@ function evaluator(ctx, snapshot, targetEpochMs) {
             catalogBody(candidateId),
             epochMs,
             new Map(),
-            CATALOG
+            modelCatalog
           ),
         }),
       },
@@ -432,11 +633,43 @@ function invalidStation(marketId) {
   return Number.isFinite(radiusKm) && orbit.semiMajorAxisKm * (1 - orbit.eccentricity) <= radiusKm;
 }
 
-function previewEligibility(sourceMarketId, destinationMarketId) {
-  if (invalidStation(destinationMarketId)) {
+function versionedSeedingEnabled(ctx) {
+  return ctx.versionedSeeding === true;
+}
+
+function sameSeedStationOrbit(marketId, orbit) {
+  const seedOrbit = STATIONS.get(marketId)?.trajectory.orbit;
+  return Boolean(
+    seedOrbit &&
+      orbit &&
+      ['anchorBodyId', 'orbitType', ...ORBIT_NUMBERS, 'epoch'].every(
+        (key) => orbit[key] === seedOrbit[key]
+      )
+  );
+}
+
+function previewEligibility(
+  sourceMarketId,
+  destinationMarketId,
+  markets = [],
+  versionedSeeds = false
+) {
+  function hasKnownInvalidGeometry(marketId) {
+    if (!versionedSeeds) return invalidStation(marketId);
+    const market = markets.find((entry) => entry.marketId === marketId);
+    const orbit = market?.trajectory?.orbit;
+    const radiusKm = CATALOG.get(orbit?.anchorBodyId)?.physical?.meanRadiusKm;
+    return (
+      Number.isFinite(radiusKm) &&
+      orbit.semiMajorAxisKm * (1 - orbit.eccentricity) <= radiusKm &&
+      sameSeedStationOrbit(marketId, orbit) &&
+      invalidStation(marketId)
+    );
+  }
+  if (hasKnownInvalidGeometry(destinationMarketId)) {
     return { status: 'ineligible', reason: 'KNOWN_INVALID_DESTINATION' };
   }
-  if (invalidStation(sourceMarketId)) {
+  if (hasKnownInvalidGeometry(sourceMarketId)) {
     return { status: 'ineligible', reason: 'KNOWN_INVALID_SOURCE' };
   }
   return { status: 'eligible-with-warnings', reason: 'CLEARANCE_UNVERIFIED' };
@@ -622,7 +855,13 @@ async function getNavigationStateAsync(ctx, playerName, solarSystemId, navigatio
         (!starter && durable.placementRule !== PLACEMENT_RULE) ||
         durable.epochMs !== ship.spatial.epochMs ||
         !durable.lineageId ||
-        (!starter && !durable.transactionId))
+        (!starter && !durable.transactionId) ||
+        (versionedSeedingEnabled(ctx) &&
+          !starter &&
+          (typeof durable.sourceModelRevision !== 'string' ||
+            !/^[a-f0-9]{64}$/.test(durable.sourceModelRevision) ||
+            typeof durable.sourceHostBodyId !== 'string' ||
+            typeof durable.sourceMarketId !== 'string')))
     ) {
       reject('BASIS_UNKNOWN', 'The stored placement attestation is unsupported or invalid');
     }
@@ -636,13 +875,23 @@ async function getNavigationStateAsync(ctx, playerName, solarSystemId, navigatio
       ? { positionKm: starterPosition(ship.ownership.characterId) }
       : evaluation.stationPosition(proof.sourceMarketId);
     const offsetKm = durable ? { x: 0, y: 0, z: 0 } : proof.offsetKm;
+    const versionedModelChanged =
+      versionedSeedingEnabled(ctx) &&
+      durable &&
+      !starter &&
+      modelRevision(evaluation.dependencies) !== durable.sourceModelRevision;
+    // A prior durable placement certifies the preserved ship snapshot. After an
+    // approved model update, retain that proof only if its ship revision and
+    // station host still match; the new model supplies subsequent calculations.
     if (
       (!starter &&
         (durable
-          ? modelRevision(evaluation.dependencies) !== durable.sourceModelRevision ||
+          ? (!versionedModelChanged &&
+              modelRevision(evaluation.dependencies) !== durable.sourceModelRevision) ||
             source.hostBodyId !== durable.sourceHostBodyId
           : dependencyRevision(evaluation.dependencies) !== proof.sourceRevision)) ||
-      !samePosition(ship.spatial.positionKm, add(source.positionKm, offsetKm))
+      (!versionedModelChanged &&
+        !samePosition(ship.spatial.positionKm, add(source.positionKm, offsetKm)))
     ) {
       reject(
         'SOURCE_UNVERIFIED',
@@ -657,7 +906,14 @@ async function getNavigationStateAsync(ctx, playerName, solarSystemId, navigatio
       for (const id of options.routeCandidateBodyIds) evaluation.bodyPosition(id);
     }
     if (
-      candidates.some((body) => !['planet', 'moon'].includes(CATALOG.get(body.bodyId)?.bodyType))
+      candidates.some(
+        (body) =>
+          !['planet', 'moon'].includes(
+            versionedSeedingEnabled(ctx)
+              ? snapshot.bodies.find((entry) => entry.id === body.bodyId)?.bodyType
+              : CATALOG.get(body.bodyId)?.bodyType
+          )
+      )
     ) {
       reject('EVALUATION_UNSUPPORTED', 'A navigation candidate must be a supported planet or moon');
     }
@@ -686,7 +942,12 @@ async function getNavigationStateAsync(ctx, playerName, solarSystemId, navigatio
         sourceRevision: dependencyRevision(evaluation.dependencies),
         positionToleranceKm: POSITION_TOLERANCE_KM,
       },
-      previewEligibility: previewEligibility(proof.sourceMarketId, navigation.destinationMarketId),
+      previewEligibility: previewEligibility(
+        proof.sourceMarketId,
+        navigation.destinationMarketId,
+        snapshot.markets,
+        versionedSeedingEnabled(ctx)
+      ),
       motion: { status: 'unsupported' },
       clearance: { status: 'unsupported' },
       gravityAssist: { status: 'unsupported' },
@@ -728,6 +989,8 @@ module.exports = {
   MIN_EPOCH_MS,
   MAX_EPOCH_MS,
   POSITION_TOLERANCE_KM,
+  celestialSeedModelRevision,
+  marketSeedModelRevision,
   getNavigationStateAsync,
   registerTrustedNavigationPlacementAsync,
   revokeNavigationPlacements,

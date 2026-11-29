@@ -94,11 +94,14 @@ async function getSeededNpcOwnersAsync(ctx, query = {}) {
       .filter((owner) => Boolean(owner))
       .sort(compareOwnerRecords);
 
-    if (filtered.length > 0 || normalizedNpcId || normalizedSolarSystemId || normalizedMarketId) {
+    if (ctx.versionedSeeding || filtered.length > 0 || normalizedNpcId || normalizedSolarSystemId || normalizedMarketId) {
       return filtered;
     }
   }
 
+  if (ctx.versionedSeeding) {
+    throw new Error('NPC owner storage is unavailable');
+  }
   return Array.from(ctx.seededNpcOwnersById.values())
     .filter((owner) => {
       if (normalizedSolarSystemId && owner.solarSystemId !== normalizedSolarSystemId) {

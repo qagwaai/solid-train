@@ -138,41 +138,73 @@ test('createServer returns server and io instances', () => {
   server.close();
 });
 
-test('startServer runs without MongoDB URI and shutdown exits cleanly', async () => {
+test('startServer requires MongoDB instead of falling back to memory', async () => {
   const originalMongoUri = process.env.MONGODB_URI;
-  const originalHost = process.env.HOST;
-  const originalExit = process.exit;
-
   delete process.env.MONGODB_URI;
-  process.env.HOST = '127.0.0.1';
+  try {
+    await assert.rejects(startServer({ seedDirectory: 'unused' }), /MONGODB_URI is required/);
+  } finally {
+    if (originalMongoUri !== undefined) process.env.MONGODB_URI = originalMongoUri;
+  }
+});
 
+test('startServer requires a seed package directory before connecting', async () => {
+  const original = process.env.SEED_PACKAGE_DIRECTORY;
+  delete process.env.SEED_PACKAGE_DIRECTORY;
+  try {
+    await assert.rejects(startServer({
+      mongoConnection: {},
+    }), /SEED_PACKAGE_DIRECTORY is required/);
+  } finally {
+    if (original !== undefined) process.env.SEED_PACKAGE_DIRECTORY = original;
+  }
+});
+
+test('startServer seeds before listening and uses committed package evidence', async () => {
+  const originalExit = process.exit;
   let exitCode = null;
   let resolveExit;
   const exitPromise = new Promise((resolve) => {
     resolveExit = resolve;
   });
-
   process.exit = (code) => {
     exitCode = code;
     resolveExit();
   };
-
+  let connected = false;
+  const mongoConnection = {
+    async connect() { connected = true; },
+    getConnectionStatus() { return connected; },
+    async disconnect() { connected = false; },
+  };
+  const databaseService = {
+    async getNavigationGameClock() { return null; },
+    async putNavigationGameClock(clock) { return clock; },
+  };
+  const evidence = { status: 'committed' };
+  const repository = {};
+  let coordinated = false;
   try {
     const freePort = await getAvailablePort();
-    const started = await startServer({ port: String(freePort) });
+    const started = await startServer({
+      port: String(freePort),
+      host: '127.0.0.1',
+      mongoConnection,
+      databaseService,
+      seedDirectory: 'unused',
+      createSeedRepository: () => repository,
+      coordinateSeeds: async (args) => {
+        assert.equal(connected, true);
+        assert.equal(args.repository, repository);
+        coordinated = true;
+        return { navigationEvidence: evidence };
+      },
+    });
     assert.equal(typeof started.shutdown, 'function');
-    for (const [marketId, hostId] of [
-      ['ac-proxima-station', 'alpha-centauri-star-tertiary'],
-      ['bs-main-station', 'exo-barnard-b'],
-    ]) {
-      const ctx = started.messageHandlerContext;
-      const market = [...ctx.marketsByKey.values()].find((entry) => entry.marketId === marketId);
-      assert.ok(market, 'cold startup must seed station after its celestial host');
-      const host = ctx.celestialBodiesById.get(hostId);
-      assert.ok(host);
-      assert.equal(market.trajectory.orbit.anchorBodyId, hostId);
-      assert.equal(market.spatial.epochMs, host.spatial.epochMs);
-    }
+    assert.equal(coordinated, true);
+    assert.equal(started.messageHandlerContext.versionedSeeding, true);
+    assert.equal(started.messageHandlerContext.committedSeedModelEvidence, evidence);
+    assert.equal(started.messageHandlerContext.marketsByKey.size, 0);
     await new Promise((resolve) => {
       if (started.server.listening) {
         resolve();
@@ -188,17 +220,39 @@ test('startServer runs without MongoDB URI and shutdown exits cleanly', async ()
     assert.equal(exitCode, 0);
   } finally {
     process.exit = originalExit;
-    if (originalMongoUri === undefined) {
-      delete process.env.MONGODB_URI;
-    } else {
-      process.env.MONGODB_URI = originalMongoUri;
-    }
-    if (originalHost === undefined) {
-      delete process.env.HOST;
-    } else {
-      process.env.HOST = originalHost;
-    }
   }
+});
+
+test('startServer stops and disconnects when seeding fails', async () => {
+  let connected = false;
+  const mongoConnection = {
+    async connect() { connected = true; },
+    getConnectionStatus() { return connected; },
+    async disconnect() { connected = false; },
+  };
+  await assert.rejects(startServer({
+    mongoConnection,
+    databaseService: {},
+    seedDirectory: 'unused',
+    createSeedRepository: () => ({}),
+    coordinateSeeds: async () => { throw new Error('seed failure'); },
+  }), /seed failure/);
+  assert.equal(connected, false);
+});
+
+test('startServer does not seed or listen when MongoDB connection fails', async () => {
+  let seeded = false;
+  const mongoConnection = {
+    async connect() { throw new Error('Mongo unavailable'); },
+    getConnectionStatus() { return false; },
+  };
+  await assert.rejects(startServer({
+    mongoConnection,
+    seedDirectory: 'unused',
+    createSeedRepository: () => ({}),
+    coordinateSeeds: async () => { seeded = true; },
+  }), /Mongo unavailable/);
+  assert.equal(seeded, false);
 });
 
 test('server health endpoint responds with ok JSON payload', async () => {

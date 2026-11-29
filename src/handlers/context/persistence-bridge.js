@@ -233,7 +233,11 @@ async function upsertNpcBustAsync(ctx, npcId, deterministicSeed, descriptor, app
 }
 
 async function getNpcBustAsync(ctx, npcId) {
-  const record = await ctx.withDbOrNull('fetching NPC bust from DB', (databaseService) =>
+  if (ctx.versionedSeeding && !ctx.databaseService) {
+    throw new Error('NPC bust storage is unavailable');
+  }
+  const read = ctx.versionedSeeding ? ctx.withDb.bind(ctx) : ctx.withDbOrNull.bind(ctx);
+  const record = await read('fetching NPC bust from DB', (databaseService) =>
     databaseService.getNpcBust(npcId)
   );
 
@@ -261,7 +265,7 @@ async function getNpcBustAsync(ctx, npcId) {
     return null;
   }
 
-  return ctx.npcBustsById.get(normalizedNpcId) || null;
+  return ctx.versionedSeeding ? null : ctx.npcBustsById.get(normalizedNpcId) || null;
 }
 
 async function addOrUpdateMissionAsync(ctx, playerName, characterId, missionData, options = {}) {

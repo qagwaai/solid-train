@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const marketOperationsService = require('../src/handlers/context/market-operations-service');
+const marketWriteService = require('../src/db/service/market-write-service');
 
 function createCtx(overrides = {}) {
   return {
@@ -76,6 +77,35 @@ test('getMarket returns null for invalid/unknown ids', () => {
 
   assert.equal(marketOperationsService.getMarket(ctx, ''), null);
   assert.equal(marketOperationsService.getMarket(ctx, 'missing'), null);
+});
+
+test('market inventory persistence uses conditional field updates and reports conflicts', async () => {
+  const before = {
+    marketId: 'm1', solarSystemId: 'sol', lastRestockAt: '2026-04-17T00:00:00.000Z',
+    restockIntervalMinutes: 60,
+    inventory: [{ itemId: 'iron', stock: 5, maxStock: 10, restockPerInterval: 1 }],
+  };
+  const after = structuredClone(before);
+  after.inventory[0].stock = 4;
+  let observed;
+  const Market = {
+    async findOneAndUpdate(query, update, options) {
+      observed = { query, update, options };
+      return { toObject: () => after };
+    },
+  };
+  assert.equal(await marketWriteService.updateMarketInventory(Market, before, after), after);
+  assert.equal(observed.query.lastRestockAt, before.lastRestockAt);
+  assert.deepEqual(observed.query.$and[1].inventory.$elemMatch, {
+    itemId: 'iron', stock: 5, maxStock: 10, restockPerInterval: 1,
+  });
+  assert.equal(observed.update.$set['inventory.$[item0].stock'], 4);
+  assert.deepEqual(observed.options.arrayFilters, [{ 'item0.itemId': 'iron' }]);
+  Market.findOneAndUpdate = async () => null;
+  await assert.rejects(
+    marketWriteService.updateMarketInventory(Market, before, after),
+    /changed concurrently/
+  );
 });
 
 test('getMarketWithOwnerProfileAsync returns market joined with owner profile', async () => {

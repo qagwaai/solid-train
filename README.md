@@ -31,6 +31,11 @@ Current recommendations focus on Node.js and this project stack:
 
 ## Run
 
+Configure `MONGODB_URI` and `SEED_PACKAGE_DIRECTORY` in the working-directory
+`.env` file. Put a complete package such as `seed-package-v1.0.0.zip` in the
+seed directory before starting; the separate non-Sol input archive is not a
+complete startup package.
+
 ```bash
 npm start
 ```
@@ -73,6 +78,58 @@ The server loads `.env` from the working directory using dotenv. Existing proces
 environment values take precedence, including empty strings. A missing `.env`
 file is allowed; `PORT` defaults to `3000` when unset. The dotenv 18 fast parser
 is opt-in and is not enabled by the server.
+
+## Development seed packages
+
+Startup requires MongoDB and a complete versioned package. It selects the
+highest semantic version and applies approved seed-definition changes before
+listening. An unchanged successful version uses the saved marker without
+reapplying seed data. Existing player data, market gameplay state and records
+omitted from newer packages are retained.
+
+When a package needs applying, startup logs 0% followed by progress in 10% increments for
+delivery and archived-schema checks, preflight checks, and seed application
+categories. Percentages count processed records or files, not the entire
+startup; small categories may skip milestones and empty categories report only 0%.
+An unchanged package takes the fast path without those progress messages.
+
+Prepare a new complete package offline using the accepted non-Sol input archive:
+
+```powershell
+python scripts\prepare-seed-package.py prepare --input "C:\path\to\non-sol-universe-v1.zip" --output "C:\path\to\seed\seed-package-v1.0.1.zip" --version 1.0.1
+python scripts\prepare-seed-package.py verify --archive "C:\path\to\seed\seed-package-v1.0.1.zip"
+```
+
+Copy the verified package to each environment's configured seed directory.
+Never replace the contents of an already-used version; create a higher version.
+Startup rejects downgrades, changed same-version manifests, invalid packages
+and seed failures. A failed apply can leave partial writes without a success
+marker. Stop and inspect the database; the owner may choose a manual reset
+and reseed. The server never resets the database automatically.
+
+For a clean development reseed, stop Forge and Nova, back up anything needed,
+then manually drop only the development database and restart Forge with the
+complete package still in its configured directory. This deletes player
+accounts, characters and gameplay state as well as seed records. Deleting only
+the successful marker is not a reset: remaining seed records block startup.
+Restoring a legacy backup does not migrate it to the new seeder; startup
+intentionally rejects legacy seed data without a successful package marker.
+
+Gameplay-created bodies, including First Target mission asteroids, are not
+part of the universe package. Compare package identities and collection counts
+when checking completeness, not database size alone: legacy seed checkpoints
+can account for hundreds of megabytes that the new ownership records avoid.
+
+Market stock, restock state, transaction ledger and seeded ship listings use
+MongoDB in package mode. Restock shown for a requested time is a projection;
+the current restock is persisted with the next stock change. Player-created
+listing and offer endpoints are separate placeholder features, not included in
+this persistence work. Market and player item/credit writes are not a
+cross-document transaction; failed operations can require manual reconciliation.
+
+The package intentionally retains three known legacy placement defects and
+four reviewed Sol virtual-anchor exceptions. See the
+[development seed plan](docs/seeding-simplification-2026-11-28.md) for details.
 
 ## Logging levels
 
@@ -117,9 +174,8 @@ companion through the existing Socket.IO system/body contracts. The black hole
 uses the additive `black-hole` body type and surface archetype. Renderer selection
 uses exact `catalogIdentity` pairs, not names or entity IDs.
 
-After restarting with the updated code, request the system to seed its bodies
-on demand; it is not seeded at startup. Existing caller-specified body limits
-are preserved. See the
+The selected seed package supplies its system and body records at startup.
+Existing caller-specified body limits are preserved. See the
 [Cygnus X-1 contract, request examples, and Nova checklist](docs/celestial-body-contract.md#cygnus-x-1-curated-bodies)
 for availability, scientific values, authored placement, unknown global
 coordinates, and the distinction between horizon/reference radii and cinematic

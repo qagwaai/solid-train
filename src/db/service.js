@@ -73,7 +73,7 @@ class DatabaseService {
     const document = await GameStateDocument.findOneAndUpdate(
       { key: 'navigation-game-clock-v1' },
       { $set: { key: 'navigation-game-clock-v1', value, updatedAt: new Date() } },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     ).lean();
     return document?.value || null;
   }
@@ -881,6 +881,18 @@ class DatabaseService {
 
   async getMarkets(query = {}) {
     return marketQueryService.getMarkets(this, Market, query);
+  }
+
+  async getMarketById(marketId, solarSystemId = '') {
+    return marketQueryService.getMarketById(this, Market, marketId, solarSystemId);
+  }
+
+  async updateMarketInventory(before, after) {
+    return marketWriteService.updateMarketInventory(Market, before, after);
+  }
+
+  async appendMarketLedger(marketId, solarSystemId, entry) {
+    return marketWriteService.appendMarketLedger(Market, marketId, solarSystemId, entry);
   }
 
   async getMarketCountsBySolarSystem() {

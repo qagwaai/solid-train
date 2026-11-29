@@ -11,6 +11,8 @@ const { Server } = require('socket.io');
 const swaggerUi = require('swagger-ui-express');
 const { MongoConnection } = require('./db/connection');
 const { DatabaseService } = require('./db/service');
+const { createSeedMongoRepository } = require('./db/service/seed-mongo-repository');
+const { coordinateSeedStartup } = require('./db/service/seed-startup-coordinator');
 const { MessageHandlerContext } = require('./handlers/message-handler-context');
 const { RegisterMessageHandler } = require('./handlers/register-message-handler');
 const { LoginMessageHandler } = require('./handlers/login-message-handler');
@@ -358,8 +360,10 @@ function createServer(options = {}) {
 }
 
 /**
- * Start the production server and optional MongoDB connection lifecycle.
- * @param {{ port?: string, host?: string, databaseService?: Object|null, logger?: Object, logLevel?: string }} [options]
+ * Start the server after MongoDB and versioned seeding are ready.
+ * @param {{ port?: string, host?: string, logger?: Object, logLevel?: string,
+ *   mongoConnection?: Object, databaseService?: Object, createSeedRepository?: Function,
+ *   coordinateSeeds?: Function, seedDirectory?: string }} [options]
  * @returns {Promise<{ port: number, server: import('node:http').Server, io: import('socket.io').Server, shutdown: Function, mongoConnection: Object, databaseService: Object|null, messageHandlerContext: Object }>}
  */
 async function startServer(options = {}) {
@@ -370,102 +374,47 @@ async function startServer(options = {}) {
   logger.info(
     `[contract-preflight] Approved baseline verified; varianceCount=${contractReport.summary.totalIssues}`
   );
-  const mongoConnection = new MongoConnection({
+  const mongoUri = process.env.MONGODB_URI;
+  const seedDirectory = options.seedDirectory || process.env.SEED_PACKAGE_DIRECTORY;
+  if (!mongoUri && !options.mongoConnection) throw new Error('MONGODB_URI is required');
+  if (!seedDirectory || !seedDirectory.trim()) throw new Error('SEED_PACKAGE_DIRECTORY is required');
+  const mongoConnection = options.mongoConnection || new MongoConnection({
     mongoUri: process.env.MONGODB_URI,
     logger,
   });
-  let databaseService = null;
-
-  // Connect to MongoDB if URI is configured; otherwise run in-memory.
-  if (process.env.MONGODB_URI) {
-    try {
-      await mongoConnection.connect();
-      databaseService = new DatabaseService({ logger });
-      logger.info('[server] MongoDB connection established');
-    } catch (error) {
-      logger.error(
-        `[server] Failed to connect to MongoDB, using in-memory storage: ${error.message}`
-      );
-    }
-  } else {
-    logger.info('[server] MONGODB_URI not configured; running with in-memory storage');
-  }
-
-  const { port, server, io, messageHandlerContext } = createServer({
-    ...options,
-    databaseService,
-    initializeContext: false,
-    logger,
-  });
-
-  await messageHandlerContext.initializeAsync({ seedDefaults: true });
-  if (databaseService) {
+  let databaseService;
+  let created;
+  try {
+    await mongoConnection.connect();
+    logger.info('[server] MongoDB connection established');
+    databaseService = options.databaseService || new DatabaseService({ logger });
+    const repository = (options.createSeedRepository || createSeedMongoRepository)({
+      warn: (message) => logger.warn(`[seed] ${message}`),
+      progress: (message) => logger.info(message),
+    });
+    const seedResult = await (options.coordinateSeeds || coordinateSeedStartup)({
+      directory: seedDirectory, repository, logger,
+    });
+    created = createServer({
+      ...options, databaseService, initializeContext: false, logger,
+    });
+    const { messageHandlerContext } = created;
+    messageHandlerContext.versionedSeeding = true;
+    messageHandlerContext.committedSeedModelEvidence = seedResult.navigationEvidence;
     messageHandlerContext.gameClock.databaseService = databaseService;
     await messageHandlerContext.gameClock.initializeAsync(databaseService);
-  } else {
-    messageHandlerContext.gameClock.initialized = false;
-  }
-
-  // Best-effort persistence of the star catalog (HYG + exoplanet catalog) and the
-  // solar-system registry into Mongo. Bulk writes are skipped when the content
-  // hash is unchanged (D49). Failures are logged and ignored.
-  if (databaseService) {
-    logger.info('[server] Starting star catalog + solar-system registry persistence');
-    const registryStartedAt = Date.now();
-    try {
-      const { getStarCatalogEntries } = require('./model/star-catalog');
-      const { getSolarSystemRegistry } = require('./model/solar-system-registry');
-      const starSync = await databaseService.syncStars(getStarCatalogEntries());
-      const systemSync = await databaseService.syncSolarSystems(getSolarSystemRegistry());
-      const describe = (result) =>
-        result.skipped ? 'unchanged' : `${result.upserted} upserted, ${result.removed} removed`;
-      logger.info(
-        `[server] Star catalog (${describe(starSync)}) + solar-system registry (${describe(systemSync)}) persisted (${Date.now() - registryStartedAt}ms)`
-      );
-    } catch (registryError) {
-      logger.error(
-        `[server] Failed to persist star/solar-system registry (${Date.now() - registryStartedAt}ms): ${registryError.message}`
-      );
+  } catch (error) {
+    if (created) created.io.close();
+    if (mongoConnection.getConnectionStatus()) {
+      try {
+        await mongoConnection.disconnect();
+      } catch (disconnectError) {
+        logger.error(`[server] Error disconnecting after startup failure: ${disconnectError.message}`);
+      }
     }
+    throw error;
   }
-
-  const seedCelestialBodies = async (solarSystemId) => {
-    logger.info(`[server] Starting celestial body seeding for ${solarSystemId}`);
-    const startedAt = Date.now();
-    const result = await messageHandlerContext.seedSolarSystemCelestialBodiesAsync({
-      solarSystemId,
-    });
-    logger.info(
-      `[server] Celestial body seeding ${result.success ? 'completed' : 'skipped'} for ${result.solarSystemId}: ${result.bodyCount} (${Date.now() - startedAt}ms)`
-    );
-    return result;
-  };
-
-  await seedCelestialBodies('sol');
-  await seedCelestialBodies('alpha-centauri');
-
-  const marketSystems = ['sol', 'alpha-centauri', 'barnards-star'];
-  // Barnard b (exoplanet catalog, D45) must exist before strict station materialization.
-  await seedCelestialBodies('barnards-star');
-  for (const solarSystemId of marketSystems) {
-    logger.info(`[server] Starting market seeding for ${solarSystemId}`);
-    const marketStartedAt = Date.now();
-    const marketSeedResult = await messageHandlerContext.seedSolarSystemMarketsAsync({
-      solarSystemId,
-    });
-    logger.info(
-      `[server] Market seeding ${marketSeedResult.success ? 'completed' : 'skipped'} for ${marketSeedResult.solarSystemId}: ${marketSeedResult.marketCount} (${Date.now() - marketStartedAt}ms)`
-    );
-  }
-
-  logger.info('[server] Starting NPC seeding for sol');
-  const npcStartedAt = Date.now();
-  const npcSeedResult = await messageHandlerContext.seedSolarSystemNpcsAsync({
-    solarSystemId: 'sol',
-  });
-  logger.info(
-    `[server] NPC seeding ${npcSeedResult.success ? 'completed' : 'skipped'} for ${npcSeedResult.solarSystemId}: ${npcSeedResult.npcCount} (${Date.now() - npcStartedAt}ms)`
-  );
+  const { port, server, io, messageHandlerContext } = created;
 
   const host = options.host || process.env.HOST;
   const onListening = () => {

@@ -3,7 +3,28 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { DatabaseService } = require('../src/db/service');
-const { CelestialBody, Item, Player } = require('../src/db/models');
+const { CelestialBody, GameStateDocument, Item, Player } = require('../src/db/models');
+
+test('clock checkpoint returns the updated value without deprecated Mongoose options', async () => {
+  const service = new DatabaseService();
+  const original = GameStateDocument.collection.findOneAndUpdate;
+  const warnings = [];
+  const onWarning = (warning) => warnings.push(warning);
+  process.on('warning', onWarning);
+  GameStateDocument.collection.findOneAndUpdate = async (filter, update, options) => {
+    assert.equal(options.returnDocument, 'after');
+    return { key: filter.key, value: update.$set.value };
+  };
+  try {
+    const checkpoint = { epochMs: 42, running: true };
+    assert.deepEqual(await service.putNavigationGameClock(checkpoint), checkpoint);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(!warnings.some((warning) => warning.message.includes('the `new` option')));
+  } finally {
+    process.off('warning', onWarning);
+    GameStateDocument.collection.findOneAndUpdate = original;
+  }
+});
 
 test('DatabaseService simple helpers normalize values and geometry', () => {
   const service = new DatabaseService();

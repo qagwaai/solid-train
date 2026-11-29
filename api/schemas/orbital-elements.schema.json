@@ -20,7 +20,13 @@
       "format": "date-time",
       "description": "UTC reference epoch for these elements, not the spatial position snapshot epoch or API request time."
     },
-    "anchorBodyId": { "type": ["string", "null"], "minLength": 1 }
+    "anchorBodyId": { "type": ["string", "null"], "minLength": 1 },
+    "circumbinary": { "type": "boolean" },
+    "circumbinaryStarIds": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "uniqueItems": true
+    }
   },
   "required": [
     "semiMajorAxisKm",
