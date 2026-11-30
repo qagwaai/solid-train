@@ -237,6 +237,13 @@ Keep MongoDB persistence tests in the latter files; `npm test` still runs them.
 The repository-wide commands run test files serially to avoid resource contention
 with subprocess and socket tests. Coverage commands print summaries and write
 `unit-coverage.lcov` / `exoplanet-coverage.lcov` (ignored by Git).
+Contract-gate tests also generate reports under `artifacts/contracts`; inspect
+their changes before committing.
+
+Socket tests must provide valid correlation IDs for authentication and game
+joins. Tests creating characters can use the shared test-server clock fixture;
+it does not represent a durable production clock. The shared schema validator
+rejects unknown keywords and formats by default.
 
 The [Unit Test Coverage workflow](.github/workflows/unit-test-coverage.yml) enforces
 both floors on pull requests, pushes to `main`, and manual runs, uploading text

@@ -2,8 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
-const { createServer } = require('../src/server');
 const {
+  createTestServer,
   listen,
   connectClient,
   closeClient,
@@ -81,7 +81,7 @@ async function upsertUnownedShip(client, playerName, sessionKey, characterId) {
 }
 
 test('Option3 salvage negative: cross-player claim is forbidden', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
   const shipOwnerClient = connectClient(port);
   const claimantClient = connectClient(port);
@@ -148,7 +148,7 @@ test('Option3 salvage negative: cross-player claim is forbidden', async () => {
 });
 
 test('Option3 salvage positive: player can claim unowned ship', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
   const client = connectClient(port);
 
@@ -197,7 +197,7 @@ test('Option3 salvage positive: player can claim unowned ship', async () => {
 });
 
 test('Option3 salvage negative: cannot claim already-owned ship', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
   const client = connectClient(port);
 

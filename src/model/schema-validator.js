@@ -6,7 +6,7 @@ const addFormats = require('ajv-formats').default;
 /** @param {import('ajv').Options} [options] */
 function createSchemaValidator(options = {}) {
   const ajv = new Ajv({
-    strictSchema: false,
+    strictSchema: true,
     strictTypes: false,
     ...options,
   });

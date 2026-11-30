@@ -399,37 +399,41 @@ function renderProgress(progress) {
 
 function main(args = process.argv.slice(2)) {
   const options = parseArgs(args);
-  const current = buildCurrentManifest();
-  let reportManifest = current;
   if (options.mode === '--write') {
+    const current = buildCurrentManifest();
     const created = writeManifest(options.file, current);
     console.log(`${created ? 'Created' : 'Unchanged'} offline P0 manifest: ${options.file}`);
-  } else {
-    const frozen = JSON.parse(fs.readFileSync(options.file, 'utf8'));
-    reportManifest = frozen;
+    const progress = summarizeProgress(current);
+    console.log(options.json ? JSON.stringify(progress, null, 2) : renderProgress(progress));
+    return;
+  }
+
+  const frozen = JSON.parse(fs.readFileSync(options.file, 'utf8'));
+  validateManifest(frozen);
+  if (options.mode === '--check' || options.mode === '--check-preservation') {
+    const current = buildCurrentManifest();
     const changedSources =
       options.mode === '--check'
         ? (assertCurrentBaseline(frozen, current), [])
         : assertPreservedBaseline(frozen, current, { sourceHashesEquivalent });
-    if (options.mode === '--check' || options.mode === '--check-preservation') {
+    console.log(
+      `PASS: accepted P0 IDs, names, bodies, markets and Sol output are preserved (${frozen.expectedTargetCount} targets).`
+    );
+    if (changedSources.length) {
       console.log(
-        `PASS: accepted P0 IDs, names, bodies, markets and Sol output are preserved (${frozen.expectedTargetCount} targets).`
+        `Historical source-file changes (not rewritten into P0): ${changedSources.join(', ')}`
       );
-      if (changedSources.length) {
-        console.log(
-          `Historical source-file changes (not rewritten into P0): ${changedSources.join(', ')}`
-        );
-      }
-      return;
     }
-    if (options.systemId) {
-      const system = frozen.systems.find((entry) => entry.id === options.systemId);
-      assert.ok(system, `Unknown non-Sol system: ${options.systemId}`);
-      console.log(JSON.stringify(system, null, 2));
-      return;
-    }
+    return;
   }
-  const progress = summarizeProgress(reportManifest);
+
+  if (options.systemId) {
+    const system = frozen.systems.find((entry) => entry.id === options.systemId);
+    assert.ok(system, `Unknown non-Sol system: ${options.systemId}`);
+    console.log(JSON.stringify(system, null, 2));
+    return;
+  }
+  const progress = summarizeProgress(frozen);
   console.log(options.json ? JSON.stringify(progress, null, 2) : renderProgress(progress));
 }
 

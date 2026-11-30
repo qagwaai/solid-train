@@ -2,8 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
-const { createServer } = require('../src/server');
 const {
+  createTestServer,
   listen,
   connectClient,
   closeClient,
@@ -48,7 +48,7 @@ async function getShipId(client, playerName, sessionKey, characterId) {
 }
 
 test('Option3 npc-ship-list positive: returns ships seized by a specific NPC', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
   const client = connectClient(port);
 
@@ -105,7 +105,7 @@ test('Option3 npc-ship-list positive: returns ships seized by a specific NPC', a
 });
 
 test('Option3 npc-ship-list positive: returns empty list for NPC with no ships', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
   const client = connectClient(port);
 
@@ -138,7 +138,7 @@ test('Option3 npc-ship-list positive: returns empty list for NPC with no ships',
 });
 
 test('Option3 npc-ship-list negative: non-npc-pirate ownerType is rejected', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
   const client = connectClient(port);
 

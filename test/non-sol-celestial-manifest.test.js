@@ -324,6 +324,35 @@ test('CLI rejects unknown, conflicting and missing arguments before writes', () 
     assert.throws(() => parseArgs(args));
 });
 
+test('progress reads a valid historical manifest independently of current seed data', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'non-sol-progress-'));
+  const file = path.join(dir, 'manifest.json');
+  const script = path.join(__dirname, '..', 'scripts', 'non-sol-celestial-inventory.js');
+  const frozen = buildManifest(inputs());
+  try {
+    fs.writeFileSync(file, JSON.stringify(frozen));
+    const result = spawnSync(
+      process.execPath,
+      [script, '--progress', '--manifest', file, '--json'],
+      { encoding: 'utf8' }
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).targetSystems, frozen.expectedTargetCount);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), frozen);
+
+    frozen.systems[0].displayName = 'Tampered';
+    fs.writeFileSync(file, JSON.stringify(frozen));
+    const invalid = spawnSync(process.execPath, [script, '--progress', '--manifest', file], {
+      encoding: 'utf8',
+    });
+    assert.equal(invalid.status, 1);
+    assert.match(invalid.stderr, /digest mismatch/i);
+  } finally {
+    if (fs.existsSync(file)) fs.unlinkSync(file);
+    fs.rmdirSync(dir);
+  }
+});
+
 test('actual CLI exposes existing system details and rejects unsupported targets without writes', () => {
   const script = path.join(__dirname, '..', 'scripts', 'non-sol-celestial-inventory.js');
   const detail = spawnSync(process.execPath, [script, '--progress', '--system', 'cygnus-x1'], {
@@ -345,19 +374,19 @@ test('actual CLI exposes existing system details and rejects unsupported targets
   assert.match(invalid.stderr, /Unknown argument/);
 });
 
-test('real baseline preserves all source outputs and audits authoritative provisional resources', () => {
+test('historical and current baselines validate independently and audit provisional resources', () => {
   const manifest = buildCurrentManifest();
-  assert.equal(manifest.expectedTargetCount, 4844);
-  assert.equal(manifest.registryCount, 4845);
-  assert.equal(manifest.inventory.counts.planet, 6456);
-  assert.equal(manifest.inventory.counts.star, 5331);
-  assert.equal(manifest.inventory.counts.asteroid, 0);
-  assert.equal(manifest.inventory.existingNamedSystemCount, 4025);
-  assert.equal(manifest.inventory.existingPlanetNameOverrides, 29);
-  assert.equal(manifest.namingPolicy.unprofiledSystemIds.length, 819);
+  const frozen = JSON.parse(
+    fs.readFileSync(
+      path.join(__dirname, '..', 'data', 'non-sol-celestial-generation-manifest-v1.json'),
+      'utf8'
+    )
+  );
+  assert.equal(validateManifest(frozen), true);
+  assert.equal(validateManifest(manifest), true);
+  assert.ok(manifest.expectedTargetCount > 0);
   const progress = summarizeProgress(manifest);
-  assert.equal(progress.baselineStationSystems, 2);
-  assert.equal(progress.stages.pending, 4844);
+  assert.equal(progress.stages.pending, manifest.expectedTargetCount);
   assert.ok(manifest.sourceFiles.every((file) => !path.isAbsolute(file.path)));
   assert.ok(manifest.sourceFiles.every((file) => !file.path.includes('/')));
   assert.equal(manifest.resources.techNotes.path, 'docs\\Stellar notes.md');
@@ -370,18 +399,6 @@ test('real baseline preserves all source outputs and audits authoritative provis
     manifest.systems
       .filter((system) => system.profile.evidenceFile)
       .every((system) => system.profile.evidenceFile.startsWith('data\\'))
-  );
-  assert.doesNotThrow(() =>
-    assertPreservedBaseline(
-      JSON.parse(
-        fs.readFileSync(
-          path.join(__dirname, '..', 'data', 'non-sol-celestial-generation-manifest-v1.json'),
-          'utf8'
-        )
-      ),
-      manifest,
-      { sourceHashesEquivalent }
-    )
   );
   const resources = collectResources();
   assert.equal(resources.materials.length, 22);

@@ -548,6 +548,11 @@ are unchanged and all other summarized baseline fields still match. Source
 fingerprints that differ only by LF versus CRLF are treated as equivalent for
 this check; the current manifest still reports the actual source-file hashes.
 
+The progress command validates and reports the selected frozen manifest without
+requiring it to match the current generator. Use `--check-preservation` or
+`--check` explicitly when comparing that historical snapshot with current
+outputs; those checks can fail after a legitimate new seed version.
+
 Minimum structure:
 
 | Level         | Required information                                                                                                                                                                                                                                                                     |

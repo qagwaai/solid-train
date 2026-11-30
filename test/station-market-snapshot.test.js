@@ -153,7 +153,7 @@ test('different host and element epochs use the persisted host time, never the r
     snapshot.spatial.positionKm
   );
   const radius = ctx.calculateDistanceKm(host.spatial.positionKm, snapshot.spatial.positionKm);
-  assert.ok(radius >= 11737.4 && radius <= 12216.477551020408);
+  assert.ok(radius >= 11737.4 && radius <= 12216.477551020407);
 });
 
 test('missing element epoch is rejected instead of replacing it with current time', async () => {
