@@ -273,6 +273,11 @@ See the [celestial model](../src/db/models/celestial-model.js) and existing
 | `externalObjectDescriptor`                                                                             | Fill-missing           | **Owner decision:** fill missing descriptor values without replacing existing ones.                                                                                                                                                                                                                                                                                 |
 | `visualization`, `atmosphere`, `discovery`, `magnitudes`, `blackHoleProperties`, `rings`, `planetType` | Fill-missing           | **Owner decision:** fill missing source facts only; preserve existing values, including star colors. Do not replace populated objects wholesale.                                                                                                                                                                                                                    |
 
+For the later planet subtype update, the owner expanded the fill-missing
+`planetType` policy to permit explicitly labeled modeled classifications,
+while preserving populated values. A conflicting populated type and incoming
+type provenance fail closed. See the [subtype plan](subtype-provenance-2026-12-8.md).
+
 ### Markets
 
 See the [market model](../src/db/models/market-model.js) and

@@ -3,8 +3,10 @@
 import argparse
 import hashlib
 import importlib.util
+import io
 import json
 from pathlib import Path
+import re
 import subprocess
 import zipfile
 
@@ -33,6 +35,34 @@ COMPONENTS = {
     "solSatellites": "attribution/sol-satellites.json",
     "solSources": "attribution/sol-sources.txt",
 }
+HISTORICAL_REPORT = "artifacts/non-sol-market-density-v2/offline-report.json"
+EVIDENCE_SCOPE = "baseline-only-not-transformed-validation"
+
+
+def version_key(version):
+    match = seed_input.SEMVER.fullmatch(version) if isinstance(version, str) else None
+    if not match:
+        raise ValueError("Invalid transformation baseline version")
+    core = tuple(int(value) for value in match.group(1, 2, 3))
+    prerelease = match.group(4)
+    if prerelease is None:
+        return core, ((2, ""),)
+    return core, tuple((0, int(part)) if part.isdigit() else (1, part)
+                       for part in prerelease.split("."))
+
+
+def validate_evidence(evidence, version):
+    if (not isinstance(evidence, dict) or set(evidence) != {
+            "policy", "baselinePackageVersion", "baselineManifestSha256",
+            "baselinePackageSha256", "historicalDensityReportSha256",
+            "historicalCopperValeP4Sha256", "historicalEvidenceScope"} or
+            evidence["policy"] != "planet-physical-family-v1" or
+            evidence["historicalEvidenceScope"] != EVIDENCE_SCOPE or
+            version_key(evidence["baselinePackageVersion"]) >= version_key(version) or
+            any(not isinstance(evidence[key], str) or not re.fullmatch(r"[a-f0-9]{64}", evidence[key])
+                for key in ("baselineManifestSha256", "baselinePackageSha256",
+                            "historicalDensityReportSha256", "historicalCopperValeP4Sha256"))):
+        raise ValueError("Invalid seed transformation evidence")
 
 
 def _encoded(value):
@@ -49,13 +79,19 @@ def verify(path):
         for name in names:
             seed_input._safe(name)
         manifest = seed_input._json(archive.read(MANIFEST))
-        if (not isinstance(manifest, dict) or set(manifest) !=
-                {"schemaVersion", "packageId", "packageVersion", "components"} or
-                manifest["schemaVersion"] != SCHEMA or manifest["packageId"] != PACKAGE_ID or
+        is_v2 = isinstance(manifest, dict) and manifest.get("schemaVersion") == "stellar-seed-package-v2"
+        keys = {"schemaVersion", "packageId", "packageVersion", "components"}
+        if is_v2:
+            keys.add("transformationEvidence")
+        if (not isinstance(manifest, dict) or set(manifest) != keys or
+                manifest["schemaVersion"] not in (SCHEMA, "stellar-seed-package-v2") or
+                manifest["packageId"] != PACKAGE_ID or
                 path.name != seed_input.package_filename(manifest["packageVersion"]) or
                 not isinstance(manifest["components"], dict) or
                 set(manifest["components"]) != set(COMPONENTS)):
             raise ValueError("Invalid package manifest or filename")
+        if is_v2:
+            validate_evidence(manifest["transformationEvidence"], manifest["packageVersion"])
         if set(names) != {MANIFEST, *COMPONENTS.values()}:
             raise ValueError("Unexpected or missing package entries")
         for key, name in COMPONENTS.items():
@@ -75,6 +111,14 @@ def verify(path):
                     hasher.update(chunk)
             if size != item["bytes"] or hasher.hexdigest() != item["sha256"]:
                 raise ValueError(f"Component digest mismatch: {key}")
+        if is_v2:
+            evidence = manifest["transformationEvidence"]
+            copper = seed_input._json(archive.read(COMPONENTS["copperValeSeed"]))
+            with zipfile.ZipFile(io.BytesIO(archive.read(COMPONENTS["nonSolDelivery"]))) as delivery:
+                report_hash = hashlib.sha256(delivery.read(HISTORICAL_REPORT)).hexdigest()
+            if (report_hash != evidence["historicalDensityReportSha256"] or
+                    copper["p4OutputSha256"] != evidence["historicalCopperValeP4Sha256"]):
+                raise ValueError("Historical transformation evidence mismatch")
         return {
             "packageId": PACKAGE_ID,
             "packageVersion": manifest["packageVersion"],

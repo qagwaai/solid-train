@@ -117,6 +117,15 @@ python scripts\prepare-seed-package.py prepare --input "C:\path\to\non-sol-unive
 python scripts\prepare-seed-package.py verify --archive "C:\path\to\staging\seed-package-v1.0.3.zip"
 ```
 
+Planet-classification packages use a v2 manifest with the baseline package and
+manifest digests, policy, and historical evidence digests. The carried-forward
+density report and Copper Vale P4 digest describe the baseline, not validation
+of transformed plans. The validator checks their bindings to package contents;
+independent comparison with the identified baseline is still required. Planet
+inserts and classification or provenance updates are blocked before writes
+when affected historical checkpoints exist.
+See the [planet provenance plan](docs/subtype-provenance-2026-12-8.md).
+
 Stop Forge and other seed or gameplay writers before the upgrade. Copy the
 verified complete package to each environment's configured seed directory,
 verify the copy, and then start Forge. Do not start it while a package is being

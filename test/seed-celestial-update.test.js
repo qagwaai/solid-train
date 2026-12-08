@@ -33,7 +33,34 @@ test('celestial seed changes approved fields and fills null facts without overwr
     'orbitalElements.epoch': 'new',
     'physical.estimatedDiameterM': 25,
   });
+
   assert.equal(existing.spatial.epochMs, 1);
+});
+
+test('planet seed fills missing classification and provenance while preserving gameplay', () => {
+  const existing = body();
+  existing.planetType = null;
+  const seed = structuredClone(existing);
+  seed.planetType = 'rocky';
+  seed.universeMetadata = {
+    schemaVersion: 'non-sol-universe-v1',
+    provenance: {
+      origin: 'unknown',
+      sourceReferences: [],
+      fieldSources: [
+        { field: 'planetType', derivation: 'estimated', reference: 'planet-physical-family-v1',
+          uncertainty: 'Modeled from radius.' },
+      ],
+    },
+  };
+  seed.state = 'destroyed';
+  assert.deepEqual(prepareCelestialSeedUpdate(existing, seed), {
+    planetType: 'rocky',
+    'universeMetadata.schemaVersion': 'non-sol-universe-v1',
+    'universeMetadata.provenance': seed.universeMetadata.provenance,
+  });
+  existing.planetType = 'hot-jupiter';
+  assert.throws(() => prepareCelestialSeedUpdate(existing, seed), /planetType provenance conflicts/);
 });
 
 test('celestial orbit updates preserve unclassified nested fields', () => {

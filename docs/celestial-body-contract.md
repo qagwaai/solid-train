@@ -31,17 +31,19 @@ Canonical reads additionally return durable `id`, mission identity (nullable),
 timestamps, state, destruction metadata (nullable), and debris. Invalid/missing
 body classification is rejected rather than inferred from texture or old data.
 
-## Optional non-Sol universe metadata (P1)
+## Optional universe metadata
 
 `universeMetadata` is optional and nullable on canonical upsert, list, and
-solar-system-get bodies. Legacy bodies do not acquire invented provenance.
+solar-system-get bodies, except when `planetType` is `unclassified` as described
+below. Existing bodies do not acquire invented provenance.
 The shared [schema](../api/schemas/celestial-universe-metadata.schema.json)
 uses `schemaVersion: non-sol-universe-v1`:
 
-- `provenance` distinguishes `catalog`, `hypothetical`, and `gameplay-exception`.
-  Per-field derivations are `observed`, `estimated`, `seeded`, or `authored`;
-  observations require a reference. Hypothetical/gameplay additions require
-  a rationale and `generation` identity, including the source SHA-256.
+- `provenance` distinguishes `catalog`, `hypothetical`, `gameplay-exception`,
+  and `unknown`. Per-field derivations are `observed`, `estimated`, `seeded`,
+  `authored`, or `unknown`; observations require a reference.
+  Hypothetical/gameplay additions require a rationale and `generation`
+  identity, including the source SHA-256.
 - `generation.seedKey` is durable. Generated IDs depend on system, parent,
   body type, and stable slot, not display name, epoch, or policy revision.
   The helper rejects Sol and new black-hole generation.
@@ -60,11 +62,12 @@ uses `schemaVersion: non-sol-universe-v1`:
   agree on the descriptor and resolve a host in the same system. Rings remain
   host properties; there is no new belt body type.
 - `lifecycle` separates `active`/`retired` seed membership from body destruction.
-  Only generated, seed-owned, non-catalog-origin bodies may retire. Retirement
-  retains IDs and gameplay history and blocks new mining launches before item
-  consumption. Retired bodies remain readable; ordinary upserts cannot reverse
-  retirement. An approved rollback executor and automated retirement selection
-  are later-phase work.
+  Only generated, seed-owned bodies with `hypothetical` or
+  `gameplay-exception` origin may retire; unknown origin cannot authorize
+  retirement. Retirement retains IDs and gameplay history and blocks new mining
+  launches before item consumption. Retired bodies remain readable; ordinary
+  upserts cannot reverse retirement. An approved rollback executor and
+  automated retirement selection are later-phase work.
 
 Non-Sol reseeds preserve state, scan/visibility, composition/depletion, destruction,
 debris, creation/mission identity, and protected names. Mongo seed updates make
@@ -90,7 +93,7 @@ the seeded assignments and the explicit Sol catalog fallback mapping:
 | bodyType     | Allowed surfaceArchetype                 |
 | ------------ | ---------------------------------------- |
 | star         | star                                     |
-| planet       | rocky, lava, ocean, gas-giant, ice-giant |
+| planet       | rocky, lava, ocean, gas-giant, ice-giant, super-earth, sub-neptune, hot-neptune, hot-jupiter, super-jupiter |
 | dwarf-planet | rocky, icy-moon                          |
 | moon         | rocky-moon, icy-moon, lava               |
 | asteroid     | asteroid                                 |
@@ -99,12 +102,23 @@ the seeded assignments and the explicit Sol catalog fallback mapping:
 | black-hole   | black-hole                               |
 
 `black-hole` is an additive scientific body type and renderer archetype; it is
-not classified as a star and is never inferred from `textureKey`. The ten
+not classified as a star and is never inferred from `textureKey`. The fifteen
 archetype values include this explicit black-hole appearance. `icy-moon` is also used by seeded
 dwarf planets/TNOs; its label does not change their bodyType. `lava` is used by
 seeded moons. Comet compatibility follows the existing explicit catalog mapping,
 not a newly invented texture policy. `planetType` remains independent and
 optional. `visualization.textureKey` is never a classification field.
+
+Seed-package planet classification preserves existing non-null `planetType`
+values. New classifications use `rocky`, `sub-neptune`, `ice-giant`, or
+`gas-giant`; an unresolved case uses `unclassified` with a nonblank reason in
+the `planetType` field source's `uncertainty` and an `unknown` derivation.
+`unclassified` is valid only for planets and requires universe metadata.
+The radius-based game model and curated Sol assignments are described in the
+[subtype plan](subtype-provenance-2026-12-8.md). These are modeled physical
+families, not observations of composition. Per-field provenance can use
+`unknown` for a historical decision whose original reason is unavailable;
+body origin can likewise be unknown without inventing generation identity.
 
 ## Cygnus X-1 curated bodies
 

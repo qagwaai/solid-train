@@ -9,7 +9,7 @@ const schema = require('../../api/schemas/celestial-universe-metadata.schema.jso
 /**
  * @typedef {Object} UniverseMetadata
  * @property {'non-sol-universe-v1'} schemaVersion
- * @property {{origin: 'catalog'|'hypothetical'|'gameplay-exception', sourceReferences: string[], fieldSources: Array<{field: string, derivation: 'observed'|'estimated'|'seeded'|'authored', reference: string|null, uncertainty?: string|null}>, rationale?: string|null}} provenance
+ * @property {{origin: 'catalog'|'hypothetical'|'gameplay-exception'|'unknown', sourceReferences: string[], fieldSources: Array<{field: string, derivation: 'observed'|'estimated'|'seeded'|'authored'|'unknown', reference: string|null, uncertainty?: string|null}>, rationale?: string|null}} provenance
  * @property {{generatorVersion: string, seedKey: string, sourceSha256: string}|null} [generation]
  * @property {{preferredName: string, aliases: string[], lane: 'protected'|'systematic'|'inherited'|'narrative', language: string|null, motivation: string|null, policyVersion: string}|null} [naming]
  * @property {{status: 'active'|'retired', retiredAt: string|null, reason: string|null}|null} [lifecycle]
@@ -22,12 +22,29 @@ const materialTypes = new Set(rawMaterials.map((item) => item.itemType));
 
 function assertUniverseMetadata(body) {
   const metadata = body.universeMetadata;
+  if (
+    body.planetType === 'unclassified' &&
+    (body.bodyType !== 'planet' ||
+      !Array.isArray(metadata?.provenance?.fieldSources) ||
+      !metadata?.provenance?.fieldSources?.some(
+        (entry) =>
+          entry?.field === 'planetType' &&
+          entry.derivation === 'unknown' &&
+          typeof entry.uncertainty === 'string' &&
+          entry.uncertainty.trim()
+      ))
+  ) {
+    throw new Error('Unclassified planets require an unknown provenance reason');
+  }
   if (metadata === undefined || metadata === null) return;
   if (!validate(metadata)) {
     throw new Error(`Celestial universe metadata invalid: ${JSON.stringify(validate.errors)}`);
   }
   const provenance = metadata.provenance;
-  if (provenance.origin !== 'catalog' && (!metadata.generation || !provenance.rationale?.trim())) {
+  if (
+    ['hypothetical', 'gameplay-exception'].includes(provenance.origin) &&
+    (!metadata.generation || !provenance.rationale?.trim())
+  ) {
     throw new Error(
       'Hypothetical/gameplay bodies require generation identity and explicit rationale'
     );
@@ -62,7 +79,9 @@ function assertUniverseMetadata(body) {
   }
   if (
     metadata.lifecycle?.status === 'retired' &&
-    (provenance.origin === 'catalog' || !metadata.generation || body.isCatalogBody !== true)
+    (!['hypothetical', 'gameplay-exception'].includes(provenance.origin) ||
+      !metadata.generation ||
+      body.isCatalogBody !== true)
   ) {
     throw new Error('Only generated seed-owned non-catalog bodies may be retired');
   }

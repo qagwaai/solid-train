@@ -90,6 +90,14 @@ function prepareCelestialSeedUpdate(existing, seed) {
   const after = seed.universeMetadata;
   assertUniverseMetadata(existing);
   if (
+    existing.planetType != null &&
+    seed.planetType != null &&
+    existing.planetType !== seed.planetType &&
+    after?.provenance?.fieldSources?.some((entry) => entry.field === 'planetType')
+  ) {
+    throw new Error(`Celestial ${seed.id} planetType provenance conflicts with existing value`);
+  }
+  if (
     (before && !after) ||
     (before && after && before.schemaVersion !== after.schemaVersion) ||
     (before?.generation?.seedKey ?? null) !== (after?.generation?.seedKey ?? null) ||

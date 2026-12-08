@@ -33,6 +33,39 @@
   },
   "allOf": [
     {
+      "if": { "required": ["planetType"], "properties": { "planetType": { "const": "unclassified" } } },
+      "then": {
+        "required": ["universeMetadata"],
+        "properties": {
+          "bodyType": { "const": "planet" },
+          "universeMetadata": {
+            "type": "object",
+            "required": ["provenance"],
+            "properties": {
+              "provenance": {
+                "type": "object",
+                "required": ["fieldSources"],
+                "properties": {
+                  "fieldSources": {
+                    "type": "array",
+                    "contains": {
+                      "type": "object",
+                      "required": ["field", "derivation", "uncertainty"],
+                      "properties": {
+                        "field": { "const": "planetType" },
+                        "derivation": { "const": "unknown" },
+                        "uncertainty": { "type": "string", "pattern": "\\S" }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "if": { "properties": { "bodyType": { "const": "black-hole" } } },
       "then": { "properties": { "surfaceArchetype": { "enum": ["black-hole"] } } }
     },

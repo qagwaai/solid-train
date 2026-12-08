@@ -5,13 +5,13 @@ function createUniverseMetadataSchema(mongoose) {
   const nullableText = { type: String, default: null };
   const nested = (fields) => new mongoose.Schema(fields, { _id: false, strict: 'throw' });
   const provenance = nested({
-    origin: { ...text, enum: ['catalog', 'hypothetical', 'gameplay-exception'] },
+    origin: { ...text, enum: ['catalog', 'hypothetical', 'gameplay-exception', 'unknown'] },
     sourceReferences: { type: [String], required: true },
     fieldSources: {
       type: [
         nested({
           field: text,
-          derivation: { ...text, enum: ['observed', 'estimated', 'seeded', 'authored'] },
+          derivation: { ...text, enum: ['observed', 'estimated', 'seeded', 'authored', 'unknown'] },
           reference: nullableText,
           uncertainty: nullableText,
         }),
