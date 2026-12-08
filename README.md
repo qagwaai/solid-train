@@ -99,13 +99,22 @@ categories. Percentages count processed records or files, not the entire
 startup; small categories may skip milestones and empty categories report only 0%.
 An unchanged package takes the fast path without those progress messages.
 
-Prepare a new complete package offline in a staging directory outside the
+For a Sol-only update, use the
+[local Sol refresh prompt](docs/sol-refresh-prompt-2026-12-08.md). It starts
+from the latest complete package and preserves all non-refreshed components.
+The Sol GitHub workflow is disabled; the public release pipeline is deferred.
+See the [Sol refresh status and v1.0.2 validation](docs/sol-catalog-data.md#refreshing-snapshots).
+Preserve preceding packages and never reuse a version.
+
+For general preparation from repository definitions and the accepted non-Sol
+input archive, prepare a new complete package offline in a staging directory outside the
 active seed directory, using the accepted non-Sol input archive. Choose a
-version higher than any already used; `1.0.2` here is only an example:
+version higher than any already used; `1.0.3` here is only an example, not a
+reserved version. This general builder is not a Sol-only patcher:
 
 ```powershell
-python scripts\prepare-seed-package.py prepare --input "C:\path\to\non-sol-universe-v1.zip" --output "C:\path\to\staging\seed-package-v1.0.2.zip" --version 1.0.2
-python scripts\prepare-seed-package.py verify --archive "C:\path\to\staging\seed-package-v1.0.2.zip"
+python scripts\prepare-seed-package.py prepare --input "C:\path\to\non-sol-universe-v1.zip" --output "C:\path\to\staging\seed-package-v1.0.3.zip" --version 1.0.3
+python scripts\prepare-seed-package.py verify --archive "C:\path\to\staging\seed-package-v1.0.3.zip"
 ```
 
 Stop Forge and other seed or gameplay writers before the upgrade. Copy the
