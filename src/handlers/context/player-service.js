@@ -50,7 +50,18 @@ function cacheCharacters(ctx, playerName, characters) {
   }
 
   const clonedCharacters = Array.isArray(characters)
-    ? characters.map((character) => ctx.normalizeCharacter(character))
+    ? characters.map((character) => {
+        const normalized = ctx.normalizeCharacter(character);
+        for (const ship of normalized.ships) {
+          const original = character.ships?.find((entry) => entry.id === ship.id);
+          if (original?.navigationPlacement) {
+            ship.navigationPlacement = structuredClone(
+              ctx.toPlainObject(original.navigationPlacement)
+            );
+          }
+        }
+        return normalized;
+      })
     : [];
 
   setCharacters(ctx, normalizedPlayerName, clonedCharacters);
@@ -76,8 +87,8 @@ async function hasValidSessionAsync(ctx, payload) {
   return persistenceBridge.hasValidSessionAsync(ctx, payload);
 }
 
-async function getPlayerAsync(ctx, playerName) {
-  return persistenceBridge.getPlayerAsync(ctx, playerName);
+async function getPlayerAsync(ctx, playerName, options = {}) {
+  return persistenceBridge.getPlayerAsync(ctx, playerName, options);
 }
 
 async function getCharactersAsync(ctx, playerName, options = {}) {
@@ -94,6 +105,10 @@ async function updatePlayerAsync(ctx, playerName, updates) {
 
 async function addCharacterAsync(ctx, playerName, characterData) {
   return persistenceBridge.addCharacterAsync(ctx, playerName, characterData);
+}
+
+async function addStarterCharacterAsync(ctx, playerName, characterData) {
+  return persistenceBridge.addStarterCharacterAsync(ctx, playerName, characterData);
 }
 
 async function deleteCharacterAsync(ctx, playerName, characterId) {
@@ -130,12 +145,18 @@ async function getNpcBustAsync(ctx, npcId) {
   return persistenceBridge.getNpcBustAsync(ctx, npcId);
 }
 
-async function addOrUpdateMissionAsync(ctx, playerName, characterId, missionData) {
-  return persistenceBridge.addOrUpdateMissionAsync(ctx, playerName, characterId, missionData);
+async function addOrUpdateMissionAsync(ctx, playerName, characterId, missionData, options = {}) {
+  return persistenceBridge.addOrUpdateMissionAsync(
+    ctx,
+    playerName,
+    characterId,
+    missionData,
+    options
+  );
 }
 
-async function getMissionsAsync(ctx, playerName, characterId) {
-  return persistenceBridge.getMissionsAsync(ctx, playerName, characterId);
+async function getMissionsAsync(ctx, playerName, characterId, options = {}) {
+  return persistenceBridge.getMissionsAsync(ctx, playerName, characterId, options);
 }
 
 module.exports = {
@@ -152,6 +173,7 @@ module.exports = {
   registerPlayerAsync,
   updatePlayerAsync,
   addCharacterAsync,
+  addStarterCharacterAsync,
   deleteCharacterAsync,
   updateCharacterAsync,
   addShipAsync,

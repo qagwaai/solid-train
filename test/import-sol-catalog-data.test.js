@@ -2,7 +2,25 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { decodeHtml, parseJplSatellites } = require('../scripts/import-sol-catalog-data');
+const {
+  decodeHtml,
+  parseJplSatellites,
+  retainUnchangedSnapshotDate,
+} = require('../scripts/import-sol-catalog-data');
+
+test('refresh retains the snapshot date only when all other content is unchanged', () => {
+  const previous = { source: 'source', snapshotDate: '2026-10-28', records: [{ id: 1 }] };
+  const next = { ...previous, snapshotDate: '2026-12-06' };
+  assert.equal(retainUnchangedSnapshotDate(previous, next).snapshotDate, '2026-10-28');
+  assert.equal(
+    retainUnchangedSnapshotDate(previous, { ...next, records: [{ id: 2 }] }).snapshotDate,
+    '2026-12-06'
+  );
+  assert.equal(
+    retainUnchangedSnapshotDate(previous, { ...next, source: 'new source' }).snapshotDate,
+    '2026-12-06'
+  );
+});
 
 test('decodeHtml extracts text and decodes entities only once', () => {
   assert.equal(decodeHtml('<p>Moon &amp; Earth</p>'), 'Moon & Earth');

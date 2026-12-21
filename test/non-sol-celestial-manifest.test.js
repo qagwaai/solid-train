@@ -285,6 +285,32 @@ test('source fingerprint equivalence accepts line endings but rejects content or
   assert.equal(sourceHashesEquivalent('data\\unlisted.json', currentHash, sha256(lf)), false);
 });
 
+test('generator fingerprint accepts the post-baseline type annotation but not code changes', () => {
+  const relative = 'src\\model\\exoplanet-system-generator.js';
+  const contents = fs.readFileSync(path.join(__dirname, '..', ...relative.split('\\')));
+  const sha256 = (value) => createHash('sha256').update(value).digest('hex');
+  const lf = contents.toString('utf8').replace(/\r\n/g, '\n');
+  const annotation =
+    ' * @param {{radiusEarth?: number|null, massEarth?: number|null, teqK?: number|null, density?: number|null}} options\n';
+  assert.ok(lf.includes(annotation));
+  const baseline = lf.replace(annotation, '');
+  const currentHash = sha256(contents);
+  assert.ok(sourceHashesEquivalent(relative, currentHash, sha256(baseline)));
+  assert.ok(sourceHashesEquivalent(relative, currentHash, sha256(baseline.replace(/\n/g, '\r\n'))));
+  assert.equal(sourceHashesEquivalent(relative, currentHash, sha256(`${baseline}changed`)), false);
+  assert.equal(sourceHashesEquivalent(relative, 'a'.repeat(64), sha256(baseline)), false);
+
+  const frozen = buildManifest(inputs());
+  const current = structuredClone(frozen);
+  frozen.sourceFiles = [{ path: relative, sha256: sha256(baseline) }];
+  current.sourceFiles = [{ path: relative, sha256: currentHash }];
+  current.systems[0].baselineSha256 = 'b'.repeat(64);
+  assert.deepEqual(
+    assertPreservedBaseline(reseal(frozen), reseal(current), { sourceHashesEquivalent }),
+    [relative]
+  );
+});
+
 test('CLI rejects unknown, conflicting and missing arguments before writes', () => {
   assert.equal(parseArgs([]).mode, '--progress');
   assert.equal(parseArgs(['--progress', '--system', 'alpha']).systemId, 'alpha');
@@ -296,6 +322,35 @@ test('CLI rejects unknown, conflicting and missing arguments before writes', () 
     ['--write', '--system', 'sol'],
   ])
     assert.throws(() => parseArgs(args));
+});
+
+test('progress reads a valid historical manifest independently of current seed data', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'non-sol-progress-'));
+  const file = path.join(dir, 'manifest.json');
+  const script = path.join(__dirname, '..', 'scripts', 'non-sol-celestial-inventory.js');
+  const frozen = buildManifest(inputs());
+  try {
+    fs.writeFileSync(file, JSON.stringify(frozen));
+    const result = spawnSync(
+      process.execPath,
+      [script, '--progress', '--manifest', file, '--json'],
+      { encoding: 'utf8' }
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).targetSystems, frozen.expectedTargetCount);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), frozen);
+
+    frozen.systems[0].displayName = 'Tampered';
+    fs.writeFileSync(file, JSON.stringify(frozen));
+    const invalid = spawnSync(process.execPath, [script, '--progress', '--manifest', file], {
+      encoding: 'utf8',
+    });
+    assert.equal(invalid.status, 1);
+    assert.match(invalid.stderr, /digest mismatch/i);
+  } finally {
+    if (fs.existsSync(file)) fs.unlinkSync(file);
+    fs.rmdirSync(dir);
+  }
 });
 
 test('actual CLI exposes existing system details and rejects unsupported targets without writes', () => {
@@ -319,37 +374,31 @@ test('actual CLI exposes existing system details and rejects unsupported targets
   assert.match(invalid.stderr, /Unknown argument/);
 });
 
-test('real baseline preserves all source outputs and audits authoritative provisional resources', () => {
+test('historical and current baselines validate independently and audit provisional resources', () => {
   const manifest = buildCurrentManifest();
-  assert.equal(manifest.expectedTargetCount, 4844);
-  assert.equal(manifest.registryCount, 4845);
-  assert.equal(manifest.inventory.counts.planet, 6456);
-  assert.equal(manifest.inventory.counts.star, 5331);
-  assert.equal(manifest.inventory.counts.asteroid, 0);
-  assert.equal(manifest.inventory.existingNamedSystemCount, 4025);
-  assert.equal(manifest.inventory.existingPlanetNameOverrides, 29);
-  assert.equal(manifest.namingPolicy.unprofiledSystemIds.length, 819);
+  const frozen = JSON.parse(
+    fs.readFileSync(
+      path.join(__dirname, '..', 'data', 'non-sol-celestial-generation-manifest-v1.json'),
+      'utf8'
+    )
+  );
+  assert.equal(validateManifest(frozen), true);
+  assert.equal(validateManifest(manifest), true);
+  assert.ok(manifest.expectedTargetCount > 0);
   const progress = summarizeProgress(manifest);
-  assert.equal(progress.baselineStationSystems, 2);
-  assert.equal(progress.stages.pending, 4844);
+  assert.equal(progress.stages.pending, manifest.expectedTargetCount);
   assert.ok(manifest.sourceFiles.every((file) => !path.isAbsolute(file.path)));
   assert.ok(manifest.sourceFiles.every((file) => !file.path.includes('/')));
   assert.equal(manifest.resources.techNotes.path, 'docs\\Stellar notes.md');
-  assert.equal(manifest.resources.mining.evidenceFile, 'src\\handlers\\launch-item-message-handler.js');
+  assert.equal(
+    manifest.resources.mining.evidenceFile,
+    'src\\handlers\\launch-item-message-handler.js'
+  );
   assert.ok(manifest.ownership.every((entry) => entry.evidenceFile.includes('\\')));
-  assert.ok(manifest.systems.filter((system) => system.profile.evidenceFile)
-    .every((system) => system.profile.evidenceFile.startsWith('data\\')));
-  assert.doesNotThrow(() =>
-    assertPreservedBaseline(
-      JSON.parse(
-        fs.readFileSync(
-          path.join(__dirname, '..', 'data', 'non-sol-celestial-generation-manifest-v1.json'),
-          'utf8'
-        )
-      ),
-      manifest,
-      { sourceHashesEquivalent }
-    )
+  assert.ok(
+    manifest.systems
+      .filter((system) => system.profile.evidenceFile)
+      .every((system) => system.profile.evidenceFile.startsWith('data\\'))
   );
   const resources = collectResources();
   assert.equal(resources.materials.length, 22);

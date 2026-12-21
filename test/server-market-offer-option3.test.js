@@ -2,8 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
-const { createServer } = require('../src/server');
 const {
+  createTestServer,
   listen,
   connectClient,
   closeClient,
@@ -40,7 +40,7 @@ async function addCharacter(client, playerName, sessionKey, characterName) {
 }
 
 test('Option3 market negative: offer creation with cross-player offeror is forbidden', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
   const offerorClient = connectClient(port);
   const actorClient = connectClient(port);
@@ -95,7 +95,7 @@ test('Option3 market negative: offer creation with cross-player offeror is forbi
 });
 
 test('Option3 market positive: offer creation with valid player-character offeror succeeds', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
   const client = connectClient(port);
 
@@ -145,7 +145,7 @@ test('Option3 market positive: offer creation with valid player-character offero
 });
 
 test('Option3 market negative: offer creation rejects non-player-character offeror types', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
   const client = connectClient(port);
 

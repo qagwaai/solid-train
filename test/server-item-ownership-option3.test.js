@@ -2,8 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
-const { createServer } = require('../src/server');
 const {
+  createTestServer,
   listen,
   connectClient,
   closeClient,
@@ -36,7 +36,7 @@ async function addCharacter(client, playerName, sessionKey, characterName) {
 }
 
 test('Option3 item negative: upsert with cross-player ownership is forbidden', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
   const ownerClient = connectClient(port);
   const actorClient = connectClient(port);
@@ -96,7 +96,7 @@ test('Option3 item negative: upsert with cross-player ownership is forbidden', a
 });
 
 test('Option3 item positive: upsert with valid player-character ownership succeeds', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
   const client = connectClient(port);
 
@@ -143,7 +143,7 @@ test('Option3 item positive: upsert with valid player-character ownership succee
 });
 
 test('Option3 item negative: upsert rejects non-player-character ownership types', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
   const client = connectClient(port);
 

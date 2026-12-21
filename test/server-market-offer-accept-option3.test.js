@@ -2,8 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
-const { createServer } = require('../src/server');
 const {
+  createTestServer,
   listen,
   connectClient,
   closeClient,
@@ -40,7 +40,7 @@ async function addCharacter(client, playerName, sessionKey, characterName) {
 }
 
 test('Option3 trade negative: acceptance with cross-player listing owner is forbidden', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
   const listingOwnerClient = connectClient(port);
   const acceptorClient = connectClient(port);
@@ -94,7 +94,7 @@ test('Option3 trade negative: acceptance with cross-player listing owner is forb
 });
 
 test('Option3 trade positive: acceptance with valid listing owner succeeds', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
   const client = connectClient(port);
 
@@ -136,7 +136,7 @@ test('Option3 trade positive: acceptance with valid listing owner succeeds', asy
 });
 
 test('Option3 trade negative: acceptance rejects non-player-character listing owner', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
   const client = connectClient(port);
 

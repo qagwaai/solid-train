@@ -2,8 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createServer } = require('../src/server');
 const {
+  createTestServer,
   listen,
   connectClient,
   waitForEvent,
@@ -73,7 +73,7 @@ async function getCharacterShipId(client, playerName, sessionKey, characterId) {
 }
 
 test('Option3 server contract: ship-list-by-owner returns strict owner-scoped payload', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
   const client = connectClient(port);
 
@@ -131,7 +131,7 @@ test('Option3 server contract: ship-list-by-owner returns strict owner-scoped pa
 });
 
 test('Option3 server negative: ship-transfer rejects unauthorized actor with strict reason', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
   const ownerClient = connectClient(port);
   const intruderClient = connectClient(port);
@@ -218,7 +218,7 @@ test('Option3 server negative: ship-transfer rejects unauthorized actor with str
 });
 
 test('Option3 server negative: ship-upsert cross-player mutation returns ownership mismatch reason', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
   const ownerClient = connectClient(port);
   const intruderClient = connectClient(port);
@@ -300,7 +300,7 @@ test('Option3 server negative: ship-upsert cross-player mutation returns ownersh
 });
 
 test('Option3 server positive: ship-transfer success and persistence (list-by-owner reflects transfer)', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
   const ownerClient = connectClient(port);
   const recipientClient = connectClient(port);
@@ -455,7 +455,7 @@ test('Option3 server positive: ship-transfer success and persistence (list-by-ow
 });
 
 test('Option3 server positive: unknown -> player-character claim-token success and persistence', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
   const client = connectClient(port);
 
@@ -568,7 +568,7 @@ test('Option3 server positive: unknown -> player-character claim-token success a
 });
 
 test('Option3 server negative: ship-transfer rejects mismatched fromOwner contract', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
   const client = connectClient(port);
 
@@ -633,7 +633,7 @@ test('Option3 server negative: ship-transfer rejects mismatched fromOwner contra
 });
 
 test('Option3 server negative: ship-list-by-owner forbids cross-player owner queries', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
   const ownerClient = connectClient(port);
   const intruderClient = connectClient(port);
@@ -696,7 +696,7 @@ test('Option3 server negative: ship-list-by-owner forbids cross-player owner que
 });
 
 test('Option3 server negative: invalid session/identity on ship-list-by-owner and ship-transfer returns INVALID_SESSION', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
   const client = connectClient(port);
 

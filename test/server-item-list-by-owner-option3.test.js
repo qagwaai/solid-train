@@ -2,8 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
-const { createServer } = require('../src/server');
 const {
+  createTestServer,
   listen,
   connectClient,
   closeClient,
@@ -62,7 +62,7 @@ async function upsertItem(client, playerName, sessionKey, playerId, characterId)
 }
 
 test('Option3 item-list-by-owner negative: cross-player query is forbidden', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
   const ownerClient = connectClient(port);
   const actorClient = connectClient(port);
@@ -114,7 +114,7 @@ test('Option3 item-list-by-owner negative: cross-player query is forbidden', asy
 });
 
 test('Option3 item-list-by-owner positive: player can list own items', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
   const client = connectClient(port);
 
@@ -164,7 +164,7 @@ test('Option3 item-list-by-owner positive: player can list own items', async () 
 });
 
 test('Option3 item-list-by-owner negative: invalid owner type is rejected', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
   const client = connectClient(port);
 

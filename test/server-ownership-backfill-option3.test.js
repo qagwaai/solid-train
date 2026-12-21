@@ -2,8 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
-const { createServer } = require('../src/server');
 const {
+  createTestServer,
   listen,
   connectClient,
   closeClient,
@@ -37,7 +37,7 @@ async function addCharacter(client, playerName, sessionKey, characterName) {
 }
 
 test('Option3 backfill: starter ship has canonical ownership on read', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
   const client = connectClient(port);
 
@@ -81,7 +81,7 @@ test('Option3 backfill: starter ship has canonical ownership on read', async () 
 });
 
 test('Option3 backfill: item upserted with legacy owningPlayerId/owningCharacterId gets canonical ownership', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
   const client = connectClient(port);
 
@@ -134,7 +134,7 @@ test('Option3 backfill: item upserted with legacy owningPlayerId/owningCharacter
 });
 
 test('Option3 backfill: item with canonical ownership takes precedence over legacy fields', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
   const client = connectClient(port);
 

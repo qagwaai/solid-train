@@ -44,13 +44,17 @@ test('seedSolarSystemNpcsAsync upserts seeded NPCs, owner state, and logs each s
 
   assert.equal(result.success, true);
   assert.equal(result.source, 'database-upsert');
-  assert.equal(result.npcCount, 1);
-  assert.deepEqual(result.seededNpcIds, ['sol-belt-02-market-owner-elias-fujimoto']);
-  assert.equal(result.seededOwners.length, 1);
+  assert.equal(result.npcCount, 2);
+  assert.deepEqual(result.seededNpcIds, [
+    'sol-belt-02-market-owner-elias-fujimoto',
+    'sol-mars-orbit-market-owner-sal-rosenwood',
+  ]);
+  assert.equal(result.seededOwners.length, 2);
   assert.equal(result.seededOwners[0].marketId, 'sol-belt-02');
   assert.equal(result.seededOwners[0].name, 'Elias Fujimoto');
-  assert.equal(bustUpserts.length, 1);
-  assert.equal(ownerUpserts.length, 1);
+  assert.equal(bustUpserts.length, 2);
+  assert.equal(ownerUpserts.length, 2);
+  assert.equal(ownerUpserts[1].name, 'Sal Rosenwood');
   assert.equal(stateWrite.solarSystemId, 'sol');
   assert.equal(stateWrite.seedVersion, SOLAR_SYSTEM_NPC_SEED_VERSION);
   assert.equal(stateWrite.seededAt, '2026-06-12T00:00:00.000Z');
@@ -149,7 +153,7 @@ test('seedSolarSystemNpcsAsync caches seeded owner records for runtime queries',
   const result = await context.seedSolarSystemNpcsAsync({ solarSystemId: 'sol' });
 
   assert.equal(result.success, true);
-  assert.equal(result.seededOwners.length, 1);
+  assert.equal(result.seededOwners.length, 2);
   assert.equal(result.seededOwners[0].locationName, 'Inner Belt Relay 02');
   const byNpcId = context.getSeededNpcOwner('sol-belt-02-market-owner-elias-fujimoto');
   assert.equal(byNpcId.name, 'Elias Fujimoto');
@@ -157,9 +161,11 @@ test('seedSolarSystemNpcsAsync caches seeded owner records for runtime queries',
 
   const byMarket = await context.getMarketOwnerAsync('sol-belt-02', 'sol');
   assert.equal(byMarket.npcId, 'sol-belt-02-market-owner-elias-fujimoto');
+  const marsOwner = await context.getMarketOwnerAsync('sol-mars-orbit', 'sol');
+  assert.equal(marsOwner.name, 'Sal Rosenwood');
 
   const allSolOwners = await context.getSeededNpcOwnersAsync({ solarSystemId: 'sol' });
-  assert.equal(allSolOwners.length, 1);
+  assert.equal(allSolOwners.length, 2);
 });
 
 test('getSolarSystemNpcSeedSummaryAsync returns seeded owner summary for a system', async () => {
@@ -170,9 +176,12 @@ test('getSolarSystemNpcSeedSummaryAsync returns seeded owner summary for a syste
   const summary = await context.getSolarSystemNpcSeedSummaryAsync('sol');
 
   assert.equal(summary.solarSystemId, 'sol');
-  assert.equal(summary.npcCount, 1);
-  assert.deepEqual(summary.seededNpcIds, ['sol-belt-02-market-owner-elias-fujimoto']);
-  assert.equal(summary.seededOwners.length, 1);
+  assert.equal(summary.npcCount, 2);
+  assert.deepEqual(summary.seededNpcIds, [
+    'sol-belt-02-market-owner-elias-fujimoto',
+    'sol-mars-orbit-market-owner-sal-rosenwood',
+  ]);
+  assert.equal(summary.seededOwners.length, 2);
   assert.equal(summary.seededOwners[0].marketId, 'sol-belt-02');
   assert.equal(summary.seededOwners[0].name, 'Elias Fujimoto');
 });
@@ -263,10 +272,12 @@ test('getSeededNpcProfilesAsync returns seeded NPC profiles in bulk', async () =
 
   const profiles = await context.getSeededNpcProfilesAsync({ solarSystemId: 'sol' });
 
-  assert.equal(profiles.length, 1);
+  assert.equal(profiles.length, 2);
   assert.equal(profiles[0].npcId, 'sol-belt-02-market-owner-elias-fujimoto');
   assert.equal(profiles[0].marketId, 'sol-belt-02');
   assert.equal(profiles[0].bust.descriptor.expressionPreset, 'neutral');
+  assert.equal(profiles[1].name, 'Sal Rosenwood');
+  assert.equal(profiles[1].bust.descriptor.apparelAccent, 'goggles');
 });
 
 test('getSeededNpcProfilesAsync filters by marketId', async () => {
@@ -291,11 +302,13 @@ test('getSeededNpcProfilesWithOwnedMarketsAsync returns profiles joined with own
     solarSystemId: 'sol',
   });
 
-  assert.equal(profiles.length, 1);
+  assert.equal(profiles.length, 2);
   assert.equal(profiles[0].npcId, 'sol-belt-02-market-owner-elias-fujimoto');
   assert.equal(profiles[0].ownedMarkets.length, 1);
   assert.equal(profiles[0].ownedMarkets[0].marketId, 'sol-belt-02');
   assert.equal(profiles[0].ownedMarkets[0].owner.npcId, 'sol-belt-02-market-owner-elias-fujimoto');
+  assert.equal(profiles[1].name, 'Sal Rosenwood');
+  assert.equal(profiles[1].ownedMarkets[0].marketId, 'sol-mars-orbit');
 });
 
 test('getSeededNpcProfilesWithOwnedMarketsAsync returns empty for unmatched filters', async () => {

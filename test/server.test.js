@@ -2,8 +2,10 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
 const { createServer, resolvePort, startServer } = require('../src/server');
 const {
+  createTestServer,
   listen,
   connectClient,
   waitForEvent,
@@ -138,41 +140,73 @@ test('createServer returns server and io instances', () => {
   server.close();
 });
 
-test('startServer runs without MongoDB URI and shutdown exits cleanly', async () => {
+test('startServer requires MongoDB instead of falling back to memory', async () => {
   const originalMongoUri = process.env.MONGODB_URI;
-  const originalHost = process.env.HOST;
-  const originalExit = process.exit;
-
   delete process.env.MONGODB_URI;
-  process.env.HOST = '127.0.0.1';
+  try {
+    await assert.rejects(startServer({ seedDirectory: 'unused' }), /MONGODB_URI is required/);
+  } finally {
+    if (originalMongoUri !== undefined) process.env.MONGODB_URI = originalMongoUri;
+  }
+});
 
+test('startServer requires a seed package directory before connecting', async () => {
+  const original = process.env.SEED_PACKAGE_DIRECTORY;
+  delete process.env.SEED_PACKAGE_DIRECTORY;
+  try {
+    await assert.rejects(startServer({
+      mongoConnection: {},
+    }), /SEED_PACKAGE_DIRECTORY is required/);
+  } finally {
+    if (original !== undefined) process.env.SEED_PACKAGE_DIRECTORY = original;
+  }
+});
+
+test('startServer seeds before listening and uses committed package evidence', async () => {
+  const originalExit = process.exit;
   let exitCode = null;
   let resolveExit;
   const exitPromise = new Promise((resolve) => {
     resolveExit = resolve;
   });
-
   process.exit = (code) => {
     exitCode = code;
     resolveExit();
   };
-
+  let connected = false;
+  const mongoConnection = {
+    async connect() { connected = true; },
+    getConnectionStatus() { return connected; },
+    async disconnect() { connected = false; },
+  };
+  const databaseService = {
+    async getNavigationGameClock() { return null; },
+    async putNavigationGameClock(clock) { return clock; },
+  };
+  const evidence = { status: 'committed' };
+  const repository = {};
+  let coordinated = false;
   try {
     const freePort = await getAvailablePort();
-    const started = await startServer({ port: String(freePort) });
+    const started = await startServer({
+      port: String(freePort),
+      host: '127.0.0.1',
+      mongoConnection,
+      databaseService,
+      seedDirectory: 'unused',
+      createSeedRepository: () => repository,
+      coordinateSeeds: async (args) => {
+        assert.equal(connected, true);
+        assert.equal(args.repository, repository);
+        coordinated = true;
+        return { navigationEvidence: evidence };
+      },
+    });
     assert.equal(typeof started.shutdown, 'function');
-    for (const [marketId, hostId] of [
-      ['ac-proxima-station', 'alpha-centauri-star-tertiary'],
-      ['bs-main-station', 'exo-barnard-b'],
-    ]) {
-      const ctx = started.messageHandlerContext;
-      const market = [...ctx.marketsByKey.values()].find((entry) => entry.marketId === marketId);
-      assert.ok(market, 'cold startup must seed station after its celestial host');
-      const host = ctx.celestialBodiesById.get(hostId);
-      assert.ok(host);
-      assert.equal(market.trajectory.orbit.anchorBodyId, hostId);
-      assert.equal(market.spatial.epochMs, host.spatial.epochMs);
-    }
+    assert.equal(coordinated, true);
+    assert.equal(started.messageHandlerContext.versionedSeeding, true);
+    assert.equal(started.messageHandlerContext.committedSeedModelEvidence, evidence);
+    assert.equal(started.messageHandlerContext.marketsByKey.size, 0);
     await new Promise((resolve) => {
       if (started.server.listening) {
         resolve();
@@ -188,21 +222,43 @@ test('startServer runs without MongoDB URI and shutdown exits cleanly', async ()
     assert.equal(exitCode, 0);
   } finally {
     process.exit = originalExit;
-    if (originalMongoUri === undefined) {
-      delete process.env.MONGODB_URI;
-    } else {
-      process.env.MONGODB_URI = originalMongoUri;
-    }
-    if (originalHost === undefined) {
-      delete process.env.HOST;
-    } else {
-      process.env.HOST = originalHost;
-    }
   }
 });
 
+test('startServer stops and disconnects when seeding fails', async () => {
+  let connected = false;
+  const mongoConnection = {
+    async connect() { connected = true; },
+    getConnectionStatus() { return connected; },
+    async disconnect() { connected = false; },
+  };
+  await assert.rejects(startServer({
+    mongoConnection,
+    databaseService: {},
+    seedDirectory: 'unused',
+    createSeedRepository: () => ({}),
+    coordinateSeeds: async () => { throw new Error('seed failure'); },
+  }), /seed failure/);
+  assert.equal(connected, false);
+});
+
+test('startServer does not seed or listen when MongoDB connection fails', async () => {
+  let seeded = false;
+  const mongoConnection = {
+    async connect() { throw new Error('Mongo unavailable'); },
+    getConnectionStatus() { return false; },
+  };
+  await assert.rejects(startServer({
+    mongoConnection,
+    seedDirectory: 'unused',
+    createSeedRepository: () => ({}),
+    coordinateSeeds: async () => { seeded = true; },
+  }), /Mongo unavailable/);
+  assert.equal(seeded, false);
+});
+
 test('server health endpoint responds with ok JSON payload', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   try {
@@ -216,7 +272,7 @@ test('server health endpoint responds with ok JSON payload', async () => {
 });
 
 test('GET /docs/celestial-body-contract.md serves the specific Markdown contract', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   try {
@@ -232,7 +288,7 @@ test('GET /docs/celestial-body-contract.md serves the specific Markdown contract
 });
 
 test('documentation file routes are rate limited per client', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   try {
@@ -254,7 +310,7 @@ test('documentation file routes are rate limited per client', async () => {
 });
 
 test('GET /items includes canonical conduit-seals catalog item', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   try {
@@ -298,7 +354,7 @@ test('GET /items includes canonical conduit-seals catalog item', async () => {
 });
 
 test('GET /items includes canonical ship-tractor-beam catalog item', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   try {
@@ -324,7 +380,7 @@ test('GET /items includes canonical ship-tractor-beam catalog item', async () =>
 });
 
 test('server serves OpenAPI yaml and Swagger UI from the same process', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   try {
@@ -355,7 +411,7 @@ test('server serves OpenAPI yaml and Swagger UI from the same process', async ()
 });
 
 test('selected OpenAPI socket examples stay aligned with runtime correlation behavior', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -470,7 +526,7 @@ test('selected OpenAPI socket examples stay aligned with runtime correlation beh
 });
 
 test('ship-list-by-owner operation emits only ship-list-by-owner-response', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -544,7 +600,7 @@ test('ship-list-by-owner operation emits only ship-list-by-owner-response', asyn
 });
 
 test('ship-list-by-owner restores starter drone composition for first-target progression when refs are degraded', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -644,7 +700,7 @@ test('ship-list-by-owner restores starter drone composition for first-target pro
 });
 
 test('cold-boot launch-item succeeds for drone id emitted by ship-list-by-owner canonical inventory', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -910,7 +966,7 @@ test('cold-boot launch-item succeeds for drone id emitted by ship-list-by-owner 
 });
 
 test('mission-list operation emits only list-missions-response', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -971,7 +1027,7 @@ test('mission-list operation emits only list-missions-response', async () => {
 });
 
 test('mission-list responses strictly echo requestIdentity and correlationId', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -1028,7 +1084,7 @@ test('mission-list responses strictly echo requestIdentity and correlationId', a
 });
 
 test('server broadcasts generic message payload to connected clients', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const sender = connectClient(port);
@@ -1052,7 +1108,7 @@ test('server broadcasts generic message payload to connected clients', async () 
 });
 
 test('mission-upsert canonical request emits mission-upsert-response and never add-mission-response', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -1114,7 +1170,7 @@ test('mission-upsert canonical request emits mission-upsert-response and never a
   }
 });
 test('register returns success and playerId for a unique playerName', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -1125,6 +1181,7 @@ test('register returns success and playerId for a unique playerName', async () =
     playerName: 'CaptainPixel',
     email: 'captain@example.com',
     password: 'super-secret',
+    correlationId: randomUUID(),
   });
 
   const response = await responsePromise;
@@ -1139,7 +1196,7 @@ test('register returns success and playerId for a unique playerName', async () =
 });
 
 test('market list and market quote return responses for a valid session', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -1202,7 +1259,7 @@ test('market list and market quote return responses for a valid session', async 
 });
 
 test('market list by location returns response for valid session', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -1248,7 +1305,7 @@ test('market list by location returns response for valid session', async () => {
 });
 
 test('register rejects duplicate playerName', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const firstClient = connectClient(port);
@@ -1259,6 +1316,7 @@ test('register rejects duplicate playerName', async () => {
     playerName: 'ShadowRider',
     email: 'first@example.com',
     password: 'secret-1',
+    correlationId: randomUUID(),
   });
 
   const firstResponse = await firstResponsePromise;
@@ -1272,6 +1330,7 @@ test('register rejects duplicate playerName', async () => {
     playerName: 'shadowrider',
     email: 'second@example.com',
     password: 'secret-2',
+    correlationId: randomUUID(),
   });
 
   const secondResponse = await secondResponsePromise;
@@ -1286,7 +1345,7 @@ test('register rejects duplicate playerName', async () => {
 });
 
 test('register rejects payload missing required fields', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -1297,6 +1356,7 @@ test('register rejects payload missing required fields', async () => {
     playerName: '   ',
     email: 'mail@example.com',
     password: 'x',
+    correlationId: randomUUID(),
   });
 
   const response = await responsePromise;
@@ -1310,7 +1370,7 @@ test('register rejects payload missing required fields', async () => {
 });
 
 test('login returns success for registered player with matching password', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -1321,6 +1381,7 @@ test('login returns success for registered player with matching password', async
     playerName: 'OrbitFox',
     email: 'orbit@example.com',
     password: 'safe-pass',
+    correlationId: randomUUID(),
   });
   const registerResponse = await registerResponsePromise;
   assert.equal(registerResponse.success, true);
@@ -1329,6 +1390,7 @@ test('login returns success for registered player with matching password', async
   client.emit(LOGIN_EVENT, {
     playerName: 'orbitfox',
     password: 'safe-pass',
+    correlationId: randomUUID(),
   });
 
   const loginResponse = await loginResponsePromise;
@@ -1345,7 +1407,7 @@ test('login returns success for registered player with matching password', async
 });
 
 test('login generates a new session key on each successful login', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -1356,6 +1418,7 @@ test('login generates a new session key on each successful login', async () => {
     playerName: 'SessionPilot',
     email: 'session@example.com',
     password: 'session-pass',
+    correlationId: randomUUID(),
   });
   const registerResponse = await registerResponsePromise;
   assert.equal(registerResponse.success, true);
@@ -1364,6 +1427,7 @@ test('login generates a new session key on each successful login', async () => {
   client.emit(LOGIN_EVENT, {
     playerName: 'SessionPilot',
     password: 'session-pass',
+    correlationId: randomUUID(),
   });
   const firstLogin = await firstLoginPromise;
   assert.equal(firstLogin.success, true);
@@ -1372,6 +1436,7 @@ test('login generates a new session key on each successful login', async () => {
   client.emit(LOGIN_EVENT, {
     playerName: 'SessionPilot',
     password: 'session-pass',
+    correlationId: randomUUID(),
   });
   const secondLogin = await secondLoginPromise;
   assert.equal(secondLogin.success, true);
@@ -1383,7 +1448,7 @@ test('login generates a new session key on each successful login', async () => {
 });
 
 test('login rejects playerName that is not registered', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -1393,6 +1458,7 @@ test('login rejects playerName that is not registered', async () => {
   client.emit(LOGIN_EVENT, {
     playerName: 'NoSuchPilot',
     password: 'whatever',
+    correlationId: randomUUID(),
   });
 
   const loginResponse = await loginResponsePromise;
@@ -1407,7 +1473,7 @@ test('login rejects playerName that is not registered', async () => {
 });
 
 test('login rejects password mismatch for registered player', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -1418,6 +1484,7 @@ test('login rejects password mismatch for registered player', async () => {
     playerName: 'NovaWing',
     email: 'nova@example.com',
     password: 'correct-password',
+    correlationId: randomUUID(),
   });
   const registerResponse = await registerResponsePromise;
   assert.equal(registerResponse.success, true);
@@ -1426,6 +1493,7 @@ test('login rejects password mismatch for registered player', async () => {
   client.emit(LOGIN_EVENT, {
     playerName: 'novawing',
     password: 'wrong-password',
+    correlationId: randomUUID(),
   });
 
   const loginResponse = await loginResponsePromise;
@@ -1440,7 +1508,7 @@ test('login rejects password mismatch for registered player', async () => {
 });
 
 test('login rejects payload missing required fields with UNKNOWN reason', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -1450,6 +1518,7 @@ test('login rejects payload missing required fields with UNKNOWN reason', async 
   client.emit(LOGIN_EVENT, {
     playerName: '   ',
     password: '',
+    correlationId: randomUUID(),
   });
 
   const loginResponse = await loginResponsePromise;
@@ -1464,7 +1533,7 @@ test('login rejects payload missing required fields with UNKNOWN reason', async 
 });
 
 test('character list returns per-player list for registered player', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -1481,6 +1550,12 @@ test('character list returns per-player list for registered player', async () =>
   client.emit(CHARACTER_LIST_REQUEST_EVENT, {
     playerName: 'characterpilot',
     sessionKey: loginResponse.sessionKey,
+    correlationId: randomUUID(),
+    requestIdentity: {
+      operation: 'character-list',
+      entityType: 'character',
+      containerId: loginResponse.playerId,
+    },
   });
 
   const listResponse = await listResponsePromise;
@@ -1495,7 +1570,7 @@ test('character list returns per-player list for registered player', async () =>
 });
 
 test('character list rejects playerName that is not registered', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -1516,7 +1591,7 @@ test('character list rejects playerName that is not registered', async () => {
 });
 
 test('character add adds character and is returned by character list', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -1548,6 +1623,12 @@ test('character add adds character and is returned by character list', async () 
   client.emit(CHARACTER_LIST_REQUEST_EVENT, {
     playerName: 'BuilderPilot',
     sessionKey: loginResponse.sessionKey,
+    correlationId: randomUUID(),
+    requestIdentity: {
+      operation: 'character-list',
+      entityType: 'character',
+      containerId: loginResponse.playerId,
+    },
   });
 
   const listResponse = await listResponsePromise;
@@ -1556,7 +1637,7 @@ test('character add adds character and is returned by character list', async () 
   assert.equal(listResponse.characters.length, 1);
   assert.equal(listResponse.characters[0].characterName, 'RangerOne');
   assert.equal(listResponse.characters[0].id, addResponse.characterId);
-  assert.equal(typeof listResponse.characters[0].createdAt, 'string');
+  assert.equal(Array.isArray(listResponse.characters[0].creditLedger), true);
   assert.equal(Array.isArray(listResponse.characters[0].ships), true);
   assert.equal(listResponse.characters[0].ships.length >= 1, true);
   assert.equal(typeof listResponse.characters[0].ships[0].id, 'string');
@@ -1568,7 +1649,7 @@ test('character add adds character and is returned by character list', async () 
 });
 
 test('ship list returns ships for a character', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -1628,7 +1709,7 @@ test('ship list returns ships for a character', async () => {
 });
 
 test('item tier persists through upsert, relog, ship list, and container list', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const firstClient = connectClient(port);
@@ -1691,6 +1772,7 @@ test('item tier persists through upsert, relog, ship list, and container list', 
   secondClient.emit(LOGIN_EVENT, {
     playerName: 'TierPilot',
     password: 'tier-pass',
+    correlationId: randomUUID(),
   });
   const relogResponse = await relogResponsePromise;
   assert.equal(relogResponse.success, true);
@@ -1728,7 +1810,7 @@ test('item tier persists through upsert, relog, ship list, and container list', 
 });
 
 test('ship upsert updates ship location and kinematics', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -1822,7 +1904,7 @@ test('ship upsert updates ship location and kinematics', async () => {
 });
 
 test('ship upsert emits invalid session for wrong session key', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -1878,7 +1960,7 @@ test('ship upsert emits invalid session for wrong session key', async () => {
 });
 
 test('mission add stores mission progress and mission list returns it', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -1940,7 +2022,7 @@ test('mission add stores mission progress and mission list returns it', async ()
 });
 
 test('mission-list integration emits only canonical statuses across completed/active/available paths', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -2032,7 +2114,7 @@ test('mission-list integration emits only canonical statuses across completed/ac
 });
 
 test('mission-list integration rejects mixed canonical and non-canonical status filters with strict failure', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -2087,7 +2169,7 @@ test('mission-list integration rejects mixed canonical and non-canonical status 
 });
 
 test('mission list emits invalid session for wrong session key', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -2124,7 +2206,7 @@ test('mission list emits invalid session for wrong session key', async () => {
 });
 
 test('ship list handles character missing from player list', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -2157,7 +2239,7 @@ test('ship list handles character missing from player list', async () => {
 });
 
 test('ship list emits invalid session for wrong session key', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -2186,7 +2268,7 @@ test('ship list emits invalid session for wrong session key', async () => {
 });
 
 test('character add rejects request for unregistered player', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -2208,7 +2290,7 @@ test('character add rejects request for unregistered player', async () => {
 });
 
 test('character delete removes character from player list', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -2247,6 +2329,12 @@ test('character delete removes character from player list', async () => {
   client.emit(CHARACTER_LIST_REQUEST_EVENT, {
     playerName: 'DeletePilot',
     sessionKey: loginResponse.sessionKey,
+    correlationId: randomUUID(),
+    requestIdentity: {
+      operation: 'character-list',
+      entityType: 'character',
+      containerId: loginResponse.playerId,
+    },
   });
 
   const listResponse = await listResponsePromise;
@@ -2259,7 +2347,7 @@ test('character delete removes character from player list', async () => {
 });
 
 test('character delete handles character not found for player', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -2289,6 +2377,12 @@ test('character delete handles character not found for player', async () => {
   client.emit(CHARACTER_LIST_REQUEST_EVENT, {
     playerName: 'EdgePilot',
     sessionKey: loginResponse.sessionKey,
+    correlationId: randomUUID(),
+    requestIdentity: {
+      operation: 'character-list',
+      entityType: 'character',
+      containerId: loginResponse.playerId,
+    },
   });
 
   const listResponse = await listResponsePromise;
@@ -2301,7 +2395,7 @@ test('character delete handles character not found for player', async () => {
 });
 
 test('character delete rejects request for unregistered player', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -2323,7 +2417,7 @@ test('character delete rejects request for unregistered player', async () => {
 });
 
 test('character list emits invalid session event when session key does not match', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -2346,7 +2440,7 @@ test('character list emits invalid session event when session key does not match
 });
 
 test('character edit updates character name in player list', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -2387,6 +2481,12 @@ test('character edit updates character name in player list', async () => {
   client.emit(CHARACTER_LIST_REQUEST_EVENT, {
     playerName: 'EditPilot',
     sessionKey: loginResponse.sessionKey,
+    correlationId: randomUUID(),
+    requestIdentity: {
+      operation: 'character-list',
+      entityType: 'character',
+      containerId: loginResponse.playerId,
+    },
   });
 
   const listResponse = await listResponsePromise;
@@ -2401,7 +2501,7 @@ test('character edit updates character name in player list', async () => {
 });
 
 test('character edit handles character not found for player', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -2432,6 +2532,12 @@ test('character edit handles character not found for player', async () => {
   client.emit(CHARACTER_LIST_REQUEST_EVENT, {
     playerName: 'EdgeEditPilot',
     sessionKey: loginResponse.sessionKey,
+    correlationId: randomUUID(),
+    requestIdentity: {
+      operation: 'character-list',
+      entityType: 'character',
+      containerId: loginResponse.playerId,
+    },
   });
 
   const listResponse = await listResponsePromise;
@@ -2444,7 +2550,7 @@ test('character edit handles character not found for player', async () => {
 });
 
 test('character edit emits invalid session for wrong session key', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -2473,8 +2579,8 @@ test('character edit emits invalid session for wrong session key', async () => {
   server.close();
 });
 
-test('game join marks a character as joined in the player character list', async () => {
-  const { server, io } = createServer();
+test('game join marks a character as joined in runtime state', async () => {
+  const { server, io, messageHandlerContext } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -2501,36 +2607,55 @@ test('game join marks a character as joined in the player character list', async
     playerName: 'joinpilot',
     sessionKey: loginResponse.sessionKey,
     characterId: addResponse.characterId,
+    correlationId: randomUUID(),
+    requestIdentity: {
+      operation: 'game-join',
+      entityType: 'game-session',
+      containerId: addResponse.characterId,
+    },
   });
   const gameJoinResponse = await gameJoinResponsePromise;
   assert.equal(gameJoinResponse.success, true);
   assert.equal(gameJoinResponse.message, 'Character joined game successfully');
-  assert.equal(gameJoinResponse.playerName, 'JoinPilot');
+  assert.equal(gameJoinResponse.playerName, 'joinpilot');
   assert.equal(gameJoinResponse.characterId, addResponse.characterId);
 
   const firstListPromise = waitForEvent(client, CHARACTER_LIST_RESPONSE_EVENT);
   client.emit(CHARACTER_LIST_REQUEST_EVENT, {
     playerName: 'JoinPilot',
     sessionKey: loginResponse.sessionKey,
+    correlationId: randomUUID(),
+    requestIdentity: {
+      operation: 'character-list',
+      entityType: 'character',
+      containerId: loginResponse.playerId,
+    },
   });
   const firstList = await firstListPromise;
   assert.equal(firstList.success, true);
   assert.equal(firstList.characters.length, 1);
-  assert.equal(firstList.characters[0].inGame, true);
-  assert.equal(typeof firstList.characters[0].gameJoinedAt, 'string');
-  assert.equal(typeof firstList.characters[0].gameLastMessageReceivedAt, 'string');
+  const participant = messageHandlerContext.findCharacter('JoinPilot', addResponse.characterId);
+  assert.equal(participant.inGame, true);
+  assert.equal(typeof participant.gameJoinedAt, 'string');
+  const firstMessageTime = participant.gameLastMessageReceivedAt;
+  assert.equal(typeof firstMessageTime, 'string');
 
   const secondListPromise = waitForEvent(client, CHARACTER_LIST_RESPONSE_EVENT);
   client.emit(CHARACTER_LIST_REQUEST_EVENT, {
     playerName: 'JoinPilot',
     sessionKey: loginResponse.sessionKey,
+    correlationId: randomUUID(),
+    requestIdentity: {
+      operation: 'character-list',
+      entityType: 'character',
+      containerId: loginResponse.playerId,
+    },
   });
   const secondList = await secondListPromise;
   assert.equal(secondList.success, true);
   assert.equal(secondList.characters.length, 1);
   assert.ok(
-    Date.parse(secondList.characters[0].gameLastMessageReceivedAt) >=
-      Date.parse(firstList.characters[0].gameLastMessageReceivedAt)
+    Date.parse(participant.gameLastMessageReceivedAt) >= Date.parse(firstMessageTime)
   );
 
   await closeClient(client);
@@ -2539,7 +2664,7 @@ test('game join marks a character as joined in the player character list', async
 });
 
 test('game join handles character missing from player list', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -2557,6 +2682,12 @@ test('game join handles character missing from player list', async () => {
     playerName: 'EdgeJoinPilot',
     sessionKey: loginResponse.sessionKey,
     characterId: 'missing-character-id',
+    correlationId: randomUUID(),
+    requestIdentity: {
+      operation: 'game-join',
+      entityType: 'game-session',
+      containerId: 'missing-character-id',
+    },
   });
 
   const gameJoinResponse = await gameJoinResponsePromise;
@@ -2571,7 +2702,7 @@ test('game join handles character missing from player list', async () => {
 });
 
 test('game join emits invalid session for wrong session key', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -2589,6 +2720,8 @@ test('game join emits invalid session for wrong session key', async () => {
     playerName: 'SessionJoinPilot',
     sessionKey: 'wrong-session-key',
     characterId: 'any-id',
+    correlationId: randomUUID(),
+    requestIdentity: { operation: 'game-join', entityType: 'game-session', containerId: 'any-id' },
   });
 
   const invalidSession = await invalidSessionPromise;
@@ -2600,7 +2733,7 @@ test('game join emits invalid session for wrong session key', async () => {
 });
 
 test('celestial body upsert stores a scanned celestial body and returns the wrapped response', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -2649,7 +2782,7 @@ test('celestial body upsert stores a scanned celestial body and returns the wrap
 });
 
 test('celestial body upsert emits invalid session for wrong session key', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -2692,7 +2825,7 @@ test('celestial body upsert emits invalid session for wrong session key', async 
 });
 
 test('celestial body list returns sorted bodies filtered by spherical distance and limit', async () => {
-  const { server, io } = createServer({ initializeContext: false });
+  const { server, io } = createTestServer({ initializeContext: false });
   const port = await listen(server);
 
   const client = connectClient(port);
@@ -2786,7 +2919,7 @@ test('celestial body list returns sorted bodies filtered by spherical distance a
 });
 
 test('market inventory, buy, sell, and market ledger list flow works end-to-end', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
 
   const client = connectClient(port);

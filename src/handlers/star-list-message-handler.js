@@ -3,6 +3,7 @@
 const { STAR_LIST_RESPONSE_EVENT } = require('../model/star-list');
 const { getStarCatalogEntries } = require('../model/star-catalog');
 const { attachRequestId } = require('./handler-utils');
+const { publicCatalogRecord } = require('./context/seeded-catalog-read');
 const {
   compareIds,
   compareNames,
@@ -63,7 +64,9 @@ class StarListMessageHandler {
       return fail('minDistanceParsec must not exceed maxDistanceParsec', player.playerName);
     }
 
-    let stars = getStarCatalogEntries().slice();
+    let stars = this.context.versionedSeeding
+      ? (await this.context.databaseService.getStars()).map(publicCatalogRecord)
+      : getStarCatalogEntries().slice();
     const systemId = this.context.toNonEmptyString(payload?.systemId).toLowerCase();
     if (systemId) stars = stars.filter((star) => star.systemId === systemId);
     const spectralClass = this.context.toNonEmptyString(payload?.spectralClass).toUpperCase();

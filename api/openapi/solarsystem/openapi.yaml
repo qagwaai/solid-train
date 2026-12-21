@@ -7,6 +7,315 @@ servers:
 tags:
   - name: SolarSystem
 paths:
+  /socket/navigation-route-edge-batch:
+    post:
+      summary: navigation-route-edge-batch-request
+      operationId: socketNavigationRouteEdgeBatch
+      tags: [SolarSystem]
+      description: |
+        Bounded Phase 3 Sol route-edge evaluator. Socket events are
+        navigation-route-edge-batch-request and navigation-route-edge-batch-response.
+        Nova owns bounded search and ranking; this operation replays complete
+        prefixes from the verified departure and returns no partial jobs or legs.
+        Cruise speed is fixed at 12466.489225 km/s, fuel is 1 unit/AU, and an
+        eligible leg is at most 0.5 AU. At most five encounters, six legs and
+        3 AU of eligible path length are accepted. Direct references may exceed
+        the hop limit and remain visible but ineligible. Each encounter side is
+        replayed independently. Complete jobs include moving body positions,
+        exact epochs, straight-leg distances, durations and fuel. The operation
+        does not claim global optimality or a physical/cleared trajectory.
+        Body-target jobs are encounter jobs: targetSide (-1/+1) is echoed as
+        targetSide and target.encounter identity is appended to sideHistory.
+        prefixSides covers prefixBodyIds only; targetSide is separate and never
+        implied to be a market-side value. Prefix plus target encounters are
+        distinct and count toward the five-encounter bound. A successful body
+        target may be eligible=false with OUTSIDE_HOP_OR_PATH_LIMIT when its leg
+        or full path exceeds the 0.5 AU/3 AU bounds; success means complete
+        replay, not eligibility.
+        Bootstrap captures the exact saved departurePositionKm and its
+        shipPositionEpochMs separately from the backend clock searchStartEpochMs.
+        Direct and every replay start at that vector and pinned search epoch;
+        later legs start at the prior returned endpoint and arrival. Planning does
+        not move or retimestamp the ship. Continuations require bootstrapId and
+        planningRevision. Ordinary clock advance does not retime the search;
+        generation or lineage change invalidates it.
+        Market endpoints are verified full host-chain plus station orbit poses
+        evaluated at the returned rounded arrival. Distances, fuel, eligibility,
+        and hazard geometry use returned endpoints. Duration equals arrival minus
+        departure; the fixed-speed timing residual is at most 1 ms. A required
+        direct calculation failure fails the entire batch, whereas an out-of-range
+        calculated direct remains supported and ineligible.
+        The server revalidates sources; two-capture and in-process captures do not
+        establish an atomic database snapshot and cannot detect A-to-B-to-A ABA
+        changes between checks. Authentication uses the established Socket.IO
+        session; invalid sessions emit the central invalid-session event plus a
+        correlated typed operation failure. Source, clock and capture failures
+        discard the batch and require an explicit new Plan Route; no automatic
+        retry. Per-job failures contain no legs; incomplete batches retain only
+        complete job records and a required direct. Timeout is reported only if
+        actually observed, not inferred from a failed job or a timeout hint.
+        completion.submittedJobCount is the number requested; completedJobCount
+        counts successful records, failedJobCount counts failed records, and
+        logicalLegCount sums prefix length plus one for each returned record.
+        Returned records retain request order; absent job IDs are unfinished.
+        completion.mode=complete means every submitted job has a terminal record;
+        status=supported additionally requires no failed jobs. Otherwise status
+        is incomplete. timeoutMs is a hint, not an enforced server deadline.
+        Capture and candidate-pool mismatches are source_changed, missing or
+        mismatched capture is invalid_capture, unsupported direct targets are
+        direct_target_unsupported, missing direct sources are
+        direct_source_unavailable, and failed direct solving is
+        direct_numeric_failure. Source read errors are navigation_read_failed.
+        Invalid-session and unexpected handler errors are respectively
+        unauthorized and batch_evaluation_failed. Failed batches return null
+        capture, clock, directReference, bounds, hazardSurvey, numericPrecision,
+        and completion, with an empty jobs array.
+        Numeric distances use binary64 kilometres and epochs are
+        rounded integer game milliseconds; all values must be finite.
+        profileId is optional for compatibility. Omitting it preserves the legacy
+        0.5 AU leg/3 AU eligible-path profile. Nova may explicitly select
+        stellar-sol-station-100au-v1: no per-leg hop cap, exact complete-route
+        total <=14959787070 km (100 AU). The Nova 512-job/30000-ms search budget
+        is client-owned and not server-batch completion. Direct over 100 AU is
+        visible, complete and ineligible. This profile is not a global optimum.
+        navigationMode=ship-drive-normal is the authoritative ship planning mode:
+        the owned ship driveProfile.rangeAu is checked independently as the
+        maximum exact distance of every moving-target leg. It adds no whole-route
+        fuel/support range. navigationMode=bounded-preview-100au ignores only the
+        ship drive range, retains 100 AU and all existing planner/auth/hazard
+        gates, and never authorizes flight. Omitted navigationMode preserves legacy
+        behavior. Missing or changed normalized drive profiles fail explicitly.
+        Evaluated body encounter legs include an optional encounter object.
+        It provides the exact body center and server side-waypoint at the leg
+        arrival epoch, plus side, basis, position model and source revision.
+        encounter.encounterEpochMs equals leg.arrivalEpochMs and
+        encounter.waypointPositionKm equals leg.endPositionKm. Market legs omit
+        encounter. This data supports a timed encounter marker; it is not a
+        curved trajectory, hyperbolic flyby, periapsis or physical clearance result.
+        ship-drive-normal evaluates the owned ship's pinned
+        driveProfile.rangeAu against every exact moving-target leg independently.
+        It has no inferred total drive range. A leg exactly at rangeAu*AU remains
+        eligible; positive epsilon over is OUTSIDE_SHIP_LEG_RANGE. This mode can
+        combine with the 100 AU profile: 100 AU remains a planner bound and does
+        not expand/replace ship range. bounded-preview-100au reports
+        driveEligibility not-applicable and never authorizes flight.
+        The request `requestIdentity` contains only `entityType` and `containerId`.
+        The server canonicalizes the echoed response identity by adding
+        `operation: navigation-route-edge-batch`; Nova must use the response value
+        and must not send or require a request operation field.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NavigationRouteEdgeBatchRequest'
+            examples:
+              bootstrap:
+                value:
+                  playerName: PilotOne
+                  sessionKey: example-session
+                  operation: navigation-route-edge-batch.v1
+                  phase: bootstrap
+                  correlationId: example-search
+                  requestIdentity: { entityType: solar-system, containerId: sol }
+                  selection:
+                    solarSystemId: sol
+                    shipId: ship-1
+                    destination: { kind: market, id: sol-mars-orbit }
+                    candidateBodyIds: [sol-earth]
+                  scenarioCruiseSpeedKmPerSec: 12466.489225
+                  profileId: stellar-sol-station-100au-v1
+                  navigationMode: bounded-preview-100au
+                  jobs:
+                    - jobId: direct
+                      prefixBodyIds: []
+                      target: { kind: market, id: sol-mars-orbit }
+      responses:
+        '200':
+          description: navigation-route-edge-batch-response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NavigationRouteEdgeBatchResponse'
+              examples:
+                requiredDirectFailure:
+                  value:
+                    success: false
+                    message: The required direct route could not converge
+                    correlationId: example-search
+                    requestIdentity:
+                      {
+                        operation: navigation-route-edge-batch,
+                        entityType: solar-system,
+                        containerId: sol,
+                      }
+                    batch:
+                      status: failed
+                      capture: null
+                      clock: null
+                      directReference: null
+                      jobs: []
+                      bounds: null
+                      hazardSurvey: null
+                      numericPrecision: null
+                      completion: null
+                    failure:
+                      reason: direct_numeric_failure
+                      message: The required direct route could not converge
+                staleContinuation:
+                  value:
+                    success: false
+                    message: Planning capture no longer matches current sources
+                    correlationId: example-search
+                    requestIdentity:
+                      {
+                        operation: navigation-route-edge-batch,
+                        entityType: solar-system,
+                        containerId: sol,
+                      }
+                    batch:
+                      status: failed
+                      capture: null
+                      clock: null
+                      directReference: null
+                      jobs: []
+                      bounds: null
+                      hazardSurvey: null
+                      numericPrecision: null
+                      completion: null
+                    failure:
+                      reason: source_changed
+                      message: Planning capture no longer matches current sources
+  /socket/navigation-route-estimate:
+    post:
+      summary: navigation-route-estimate-request
+      operationId: socketNavigationRouteEstimate
+      tags: [SolarSystem]
+      description: |
+        Isolated read-only direct baseline. Socket events are
+        navigation-route-estimate-request and navigation-route-estimate-response.
+        Requires the existing authenticated owned-ship lineage, verified Sol
+        source/basis/epoch and exact bundled station gates. Does not seed, repair,
+        persist positions or refresh presence. Existing geometric preview is unchanged.
+        Request identity must name this operation, entityType solar-system and
+        containerId exactly equal to solarSystemId. UUID v4 correlationId is echoed
+        exactly; discard responses for stale correlations or selections.
+        Measures straight-line Euclidean coordinate distanceKm between frozen
+        evaluated endpoints in the named basis at the unchanged stored ship epoch.
+        Not flown distance, a reachable route, candidate/curve length or clearance.
+        Optional finite positive scenarioCruiseSpeedKmPerSec yields distance/speed
+        in seconds: a hypothetical frozen-endpoint constant-speed estimate, NOT an
+        ETA. No acceleration, braking, assist speed changes or movement during the
+        trip is modeled. No default speed, driveProfile lookup or ship-capability
+        inference. Omitted speed leaves duration unavailable with
+        SCENARIO_SPEED_NOT_SUPPLIED; invalid speed rejects the operation.
+        Supported means distance available, with independent duration status.
+        Invalid, unsupported, ineligible and failed outcomes carry reasons/messages,
+        never distance/duration. Known source/destination host-profile intersections
+        block estimation; otherwise CLEARANCE_UNVERIFIED remains mandatory.
+        Authentication uses the central invalid-session event plus a correlated
+        unsupported INVALID_SESSION estimate response. Read failures return failed
+        NAVIGATION_READ_FAILED; nonfinite arithmetic or positive-distance duration
+        underflow to zero returns ESTIMATE_NUMERIC_INVALID. Zero duration is valid
+        only for exactly zero distance.
+        Exactly one correlated estimate response is emitted per handled request;
+        invalid-session is a separate session notification, not an estimate result
+        and cannot resolve an estimate request. No transport exactly-once guarantee.
+        No position vectors, navigationState, revisions, candidates, ranking, curve,
+        fuel or execution are returned. Never update/mix preview positions or epoch
+        from this response, or combine independent estimates as one shared snapshot.
+        Model IDs identify producers, not freshness. Internal source-change checks
+        remain; there is no public cache/revision-token revalidation protocol.
+        Candidate evaluation/result caps and assist planning remain later decisions.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NavigationRouteEstimateRequest'
+            examples:
+              distanceOnly:
+                value:
+                  playerName: PilotOne
+                  sessionKey: session-123
+                  correlationId: 36ea198f-0df8-4fa9-82b3-7bdfe0d9fd66
+                  requestIdentity:
+                    operation: navigation-route-estimate
+                    entityType: solar-system
+                    containerId: sol
+                  solarSystemId: sol
+                  shipId: owned-ship-id
+                  destinationMarketId: sol-pluto-orbit
+              hypotheticalDuration:
+                summary: Explicit scenario speed, not certified ship capability
+                value:
+                  playerName: PilotOne
+                  sessionKey: session-123
+                  correlationId: 36ea198f-0df8-4fa9-82b3-7bdfe0d9fd66
+                  requestIdentity:
+                    operation: navigation-route-estimate
+                    entityType: solar-system
+                    containerId: sol
+                  solarSystemId: sol
+                  shipId: owned-ship-id
+                  destinationMarketId: sol-pluto-orbit
+                  scenarioCruiseSpeedKmPerSec: 10
+      responses:
+        '200':
+          description: navigation-route-estimate-response; inspect success and estimate.status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NavigationRouteEstimateResponse'
+              examples:
+                distanceOnly:
+                  summary: Synthetic measurement example, not a captured world result
+                  value:
+                    success: true
+                    message: Direct baseline measured; any duration is hypothetical, not an ETA
+                    playerName: PilotOne
+                    solarSystemId: sol
+                    correlationId: 36ea198f-0df8-4fa9-82b3-7bdfe0d9fd66
+                    requestIdentity:
+                      operation: navigation-route-estimate
+                      entityType: solar-system
+                      containerId: sol
+                    estimate:
+                      status: supported
+                      solarSystemId: sol
+                      departure: { shipId: owned-ship-id }
+                      destination: { marketId: sol-pluto-orbit }
+                      coordinateBasisId: stellar:sol:catalog-cartesian:v1
+                      referenceEpochMs: 1794614400000
+                      positionEvaluationModelId: sol-catalog-kepler-position-v1
+                      estimationModelId: frozen-endpoints-constant-speed-v1
+                      distanceKm: 1000
+                      classification: hypothetical-not-eta
+                      assumptions:
+                        endpointsFrozen: true
+                        constantScenarioSpeed: true
+                        accelerationBrakingOmitted: true
+                        assistSpeedChangesOmitted: true
+                        movementDuringTripOmitted: true
+                      warnings: [CLEARANCE_UNVERIFIED]
+                      duration:
+                        status: unavailable
+                        reason: SCENARIO_SPEED_NOT_SUPPLIED
+                unknownBasis:
+                  value:
+                    success: false
+                    message: The owned ship has no trusted server placement lineage
+                    playerName: PilotOne
+                    solarSystemId: sol
+                    correlationId: 36ea198f-0df8-4fa9-82b3-7bdfe0d9fd66
+                    requestIdentity:
+                      operation: navigation-route-estimate
+                      entityType: solar-system
+                      containerId: sol
+                    estimate:
+                      status: unsupported
+                      reason: BASIS_UNKNOWN
+                      message: The owned ship has no trusted server placement lineage
   /socket/solar-system-get:
     post:
       summary: solar-system-get-request
@@ -19,6 +328,127 @@ paths:
         coordinates. No orbital orientation or phase is asserted.
         Positions are persisted seed-time barycentric snapshots at spatial.epochMs,
         not recalculated on each read. Orbital elements retain their reference epoch.
+        Optional navigation selects an owned ship, destinationMarketId, and at most
+        one candidateBodyId. This read-only branch bypasses seeding and presence
+        refresh; asOf does not select its epoch. navigationState evaluates supported
+        Sol catalog dependencies and exact bundled station anchors at the verified
+        ship position epoch while stars/bodies remain stored snapshots. The ship is
+        never propagated or retimestamped. The initial numeric game basis is
+        stellar:sol:catalog-cartesian:v1, model sol-catalog-kepler-position-v1.
+        Source/ship position epochs must be integer milliseconds in [2000,2100).
+        Sources must match the bundled elliptical model and their stored positions
+        within 0.001 km Euclidean distance; this is not physical accuracy.
+        Comet/custom evaluators and non-Sol systems are unsupported. All selected
+        dependencies, including an optional candidate, must pass or the whole
+        navigationState is unsupported. Supported new Sol station purchases now
+        persist backend-controlled placement lineage after purchase completion.
+        The new ship is authored at the evaluated purchase epoch, never copied
+        from an old position and retimestamped. This lineage survives restart;
+        inventory/economy changes preserve it, spatial/ownership changes revoke it.
+        There is no public certification API. Legacy ships and unchanged starter
+        creation without trusted lineage return BASIS_UNKNOWN. Legacy orbital
+        stations may qualify by exact verified anchor, with null placementKind.
+        Metadata-only, Lagrange and deep-space placements are unsupported.
+        Motion, clearance and gravityAssist have explicit unsupported status even
+        when position comparison is supported. No safe flyby or transfer is claimed.
+        previewEligibility is independent of numeric position support:
+        ineligible blocks known source/destination station intersections with
+        the versioned catalog mean-radius profile (including Earth's station);
+        eligible-with-warnings means CLEARANCE_UNVERIFIED, not physical safety.
+        Preview routes use exclusively supported navigationState positions at its
+        epochMs. Ordinary Viewer body/station meshes and stored positions remain
+        unchanged and unsynchronized. Destination and optional candidate must have
+        visibly distinct preview-only markers at their evaluated positions, keyed
+        by solarSystemId plus marketId/bodyId and labeled as projected at epochMs.
+        A route terminates at the projected destination marker, not an ordinary
+        station mesh at a different position; any candidate waypoint likewise
+        uses its projected marker. This presentation is geometric-only, not a
+        gravity-assist trajectory, safety, velocity-compatibility or transfer claim.
+        Marker presentation is a consumer contract, not additional response fields;
+        see docs/spatial-model.md for the actual local purchase/restart example.
+        Optional sibling navigationEstimate requires navigation. Empty options
+        request distance only; optional scenarioCruiseSpeedKmPerSec must be positive
+        finite and is never ship capability. The opt-in response sibling contains
+        success, association: same-response-direct-endpoints, and estimate.
+        It is computed from this exact returned navigationState's departure/destination
+        vectors with no second evaluation/read. Nested success is independent of
+        outer system-lookup success. Supported estimates require supported eligible
+        projections; invalid options/numerical failures leave valid preview unchanged.
+        Rejections carry reason/message and no distance/duration. SOURCES_CHANGED
+        rejects the pair's estimate; read failures return failed NAVIGATION_READ_FAILED.
+        Duration remains hypothetical frozen-endpoint constant-speed, never an ETA.
+        Zero duration requires exactly zero distance; nonzero-distance underflow fails.
+        This is direct coordinate distance, not flown distance or the length/duration
+        of a candidate waypoint polyline or illustrative curve.
+        Retain/replace the pair together; reject frontend association to any different
+        response or different endpoints. Matching IDs, epochs or correlation alone
+        cannot associate independently requested estimates. No token or TTL is added.
+        The historical pair remains internally associated after world changes, but
+        is not a live freshness guarantee. Existing deep-copy/read-hash checks are
+        not a transactional cross-collection database snapshot. Standalone estimates
+        remain unassociated with preview geometry. Non-opt-in clients receive no
+        new response field or behavior. No new candidate planning or UI is included.
+        Optional sibling navigationPrediction (Phase 2) is transport-unconstrained
+        so prediction-only errors reach the handler. For prediction success the
+        handler requires navigation with candidateBodyId and an options object
+        containing only scenarioCruiseSpeedKmPerSec, a finite number in [120, 10000]
+        km/s: a player planning assumption with no default or coercion, never ship
+        capability. Invalid shape/extra keys return nested NAVIGATION_REQUEST_INVALID;
+        missing/invalid speed returns SCENARIO_SPEED_INVALID; an absent candidate
+        returns CANDIDATE_REQUIRED. Existing navigation-selector schema validation
+        is unchanged (malformed/multiple selectors remain invalid outer requests).
+        Missing navigation is handled without reads/seeding/presence refresh:
+        outer success false, message "navigationPrediction requires navigation",
+        or the unchanged "navigationEstimate requires navigation" when both opt in.
+        The existing navigationEstimate request dependency remains unchanged.
+        The response sibling contains success, association:
+        same-response-navigation-sources, and prediction. It is computed inside the
+        same source capture pair as navigationState from the same verified records,
+        with no additional read; sourceRevision equals the navigationState
+        provenance sourceRevision. Departure is the exact navigationState departure
+        at epochMs; the ship is never propagated. Encounter (candidate body center)
+        and arrival (destination station) epochs are unique fixed points of
+        constant-speed straight-leg timing against Kepler-moving targets, model
+        constant-speed-straight-legs-moving-targets-v1, solved sequentially and
+        validated independently. For each verified elliptical link, the all-phase
+        speed maximum is a*(2*pi/period)*sqrt((1+e)/(1-e)), attained at periapsis.
+        Fixed catalog rotations preserve norms; parent-chain speeds add by the
+        triangle inequality. Candidate Vbound sums its chain; station Vbound sums
+        its host chain plus the verified trajectory.orbit link. Body periods use
+        max(1,abs(period)); station periods use max(1,period), with the existing
+        body e<=0.999 and station e<=0.99 gates. The Sun is the fixed origin.
+        These bounds hold over the full orbit, hence the whole prediction horizon;
+        no epoch sampling is used as proof. Current maximum bounds: 58.976 km/s
+        for candidates and 59.141 km/s for stations. At 120 km/s both ratios are
+        <0.5; increasing speed only reduces them. Both bounds are checked before
+        either leg: no finite supported bound yields EVALUATION_UNSUPPORTED;
+        Vbound/speed>0.5 yields SCENARIO_SPEED_BELOW_CONVERGENCE_BOUND.
+        Each leg starts at its start epoch and allows 64 iterations, stops at
+        delta<=0.1 ms, rounds to integer milliseconds and independently checks
+        residual<=1 ms. The contraction/unique-root claim describes the analytic
+        Kepler timing model, not exact floating-point arithmetic or physical accuracy;
+        numerical violations return explicit failures, not partial success.
+        Positions are freshly evaluated at the returned integer epochs.
+        arrival.hostPositionKm is the full future host-chain position;
+        arrival.positionKm adds the verified station orbit's future relative
+        offset, rotated by its periapsis/inclination/ascending-node angles into
+        the same catalog basis. No double-counted parent or frozen station offset.
+        Absent placement metadata and matching active body-orbit/stellar-orbit
+        metadata use this existing evaluator; other placements remain unsupported.
+        Epochs use timeScaleId stellar:unix-ms-uniform:v1: authoritative uniform
+        POSIX/game milliseconds, 86400000 per day, with no leap seconds.
+        ISO-8601 Z is only a readable calendar rendering of the exact epoch,
+        not a conversion to physical UTC; calculations are not UTC, TT or TDB.
+        Arrival must be within 10 Julian years of departure and before 2100;
+        horizon rejection precedes epoch rejection. Supported predictions require
+        supported eligible projections.
+        Invalid options, a missing candidate, and horizon, epoch, convergence or
+        numeric outcomes reject only the prediction and leave navigationState and
+        navigationEstimate unchanged. Rejections carry status/reason/message only,
+        never partial positions or epochs. classification illustrative-not-eta:
+        no ETA, duration, trajectory, clearance, assist benefit, reachability,
+        ranking, fuel or travel execution. Legs are straight only for timing; Nova
+        owns drawn geometry. Omitting the opt-in preserves existing responses.
         For Copper Vale (exo-gj-9066), a durable approved P6 checkpoint takes precedence
         over ordinary lazy catalog seeding, including after restart. Its full
         augmented canonical baseline is retained; only a normal seed marker may be
@@ -66,6 +496,9 @@ paths:
         - Every body includes a required `surfaceArchetype`; this is separate from `planetType`.
         - Mission-generated asteroids are normalized into canonical asteroid viewer shape.
         - Failure responses omit `solarSystem`, `stars`, and `bodies`.
+        - A successful system lookup does not imply navigation support: inspect navigationState.status.
+        - NAVIGATION_READ_FAILED returns success false and an explicit unsupported navigationState.
+        - Outer success does not imply prediction success; nested success requires outer success and eligible navigationState.
       operationId: socketSolarSystemGet
       tags: [SolarSystem]
       requestBody:
@@ -75,6 +508,81 @@ paths:
             schema:
               $ref: '#/components/schemas/SolarSystemGetRequest'
             examples:
+              pairedDirectBaseline:
+                summary: Exact same-response endpoints; optional hypothetical speed
+                value:
+                  playerName: PilotOne
+                  sessionKey: session-123
+                  correlationId: 36ea198f-0df8-4fa9-82b3-7bdfe0d9fd66
+                  requestIdentity:
+                    operation: solar-system-get
+                    entityType: solar-system
+                    containerId: sol
+                  solarSystemId: sol
+                  navigation:
+                    shipId: owned-ship-id
+                    destinationMarketId: sol-pluto-orbit
+                  navigationEstimate:
+                    scenarioCruiseSpeedKmPerSec: 10
+              pairedPrediction:
+                summary: Illustrative single-candidate prediction at an explicit scenario speed
+                value:
+                  playerName: PilotOne
+                  sessionKey: session-123
+                  correlationId: 36ea198f-0df8-4fa9-82b3-7bdfe0d9fd66
+                  requestIdentity:
+                    operation: solar-system-get
+                    entityType: solar-system
+                    containerId: sol
+                  solarSystemId: sol
+                  navigation:
+                    shipId: owned-ship-id
+                    destinationMarketId: sol-pluto-orbit
+                    candidateBodyId: sol-luna
+                  navigationPrediction:
+                    scenarioCruiseSpeedKmPerSec: 150
+              pairedPredictionInvalidSpeed:
+                summary: Transport-valid input yields nested SCENARIO_SPEED_INVALID with the preview retained
+                value:
+                  playerName: PilotOne
+                  sessionKey: session-123
+                  correlationId: 36ea198f-0df8-4fa9-82b3-7bdfe0d9fd66
+                  requestIdentity:
+                    { operation: solar-system-get, entityType: solar-system, containerId: sol }
+                  solarSystemId: sol
+                  navigation:
+                    {
+                      shipId: owned-ship-id,
+                      destinationMarketId: sol-pluto-orbit,
+                      candidateBodyId: sol-luna,
+                    }
+                  navigationPrediction: { scenarioCruiseSpeedKmPerSec: 10 }
+              pairedPredictionMissingCandidate:
+                summary: Transport-valid input retains a zero-candidate preview and yields nested CANDIDATE_REQUIRED
+                value:
+                  playerName: PilotOne
+                  sessionKey: session-123
+                  correlationId: 36ea198f-0df8-4fa9-82b3-7bdfe0d9fd66
+                  requestIdentity:
+                    { operation: solar-system-get, entityType: solar-system, containerId: sol }
+                  solarSystemId: sol
+                  navigation: { shipId: owned-ship-id, destinationMarketId: sol-pluto-orbit }
+                  navigationPrediction: { scenarioCruiseSpeedKmPerSec: 150 }
+              navigationPositions:
+                summary: Request read-only positions; unverified owned ships fail closed
+                value:
+                  playerName: PilotOne
+                  sessionKey: session-123
+                  correlationId: 36ea198f-0df8-4fa9-82b3-7bdfe0d9fd66
+                  requestIdentity:
+                    operation: solar-system-get
+                    entityType: solar-system
+                    containerId: sol
+                  solarSystemId: sol
+                  navigation:
+                    shipId: owned-ship-id
+                    destinationMarketId: sol-pluto-orbit
+                    candidateBodyId: sol-luna
               getSystem:
                 summary: Retrieve a solar system snapshot with correlation metadata
                 value:
@@ -401,6 +909,154 @@ paths:
                       containerId: not-a-system
                     solarSystemId: not-a-system
                     requestId: req-1
+                pairedPredictionSupported:
+                  summary: Supported illustrative prediction paired with its navigationState (stars/bodies omitted)
+                  value:
+                    success: true
+                    message: Solar system navigation positions evaluated
+                    playerName: PilotOne
+                    correlationId: 36ea198f-0df8-4fa9-82b3-7bdfe0d9fd66
+                    requestIdentity:
+                      operation: solar-system-get
+                      entityType: solar-system
+                      containerId: sol
+                    solarSystemId: sol
+                    navigationState: &pairedPredictionState
+                      status: supported
+                      solarSystemId: sol
+                      coordinateBasisId: stellar:sol:catalog-cartesian:v1
+                      epochMs: 1794614400000
+                      departure: &pairedPredictionDeparture
+                        shipId: owned-ship-id
+                        positionKm:
+                          { x: -68497108.89898615, y: 230490599.55439094, z: 6513204.619689254 }
+                        provenance:
+                          kind: trusted-persisted-placement
+                          lineageId: f08d2910-b9d0-4aea-a749-a9f1cd1015d0
+                          sourceMarketId: sol-mars-orbit
+                          offsetKm: { x: 0, y: 0, z: 0 }
+                          shipRevision: c226ceb9d805b260146979f9562abb5802f98943558b8c973055e1f4af9dad2a
+                      destination: &pairedPredictionDestination
+                        marketId: sol-pluto-orbit
+                        hostBodyId: sol-pluto
+                        positionKm:
+                          { x: 2974293648.201258, y: -4397750958.234561, z: -390278339.2324666 }
+                        hostPositionKm:
+                          { x: 2974292253.685408, y: -4397752426.080326, z: -390278377.66936064 }
+                        hostSourceEpochMs: 1776384000000
+                        orbitalReferenceEpoch: '2026-01-01T00:00:00.000Z'
+                        placementKind: null
+                        association: verified-exact-anchor
+                      candidates:
+                        - bodyId: sol-luna
+                          positionKm:
+                            { x: 92713269.03814426, y: 115056805.05196837, z: 14921.888450147251 }
+                          sourceEpochMs: 1776384000000
+                      provenance:
+                        evaluationModelId: sol-catalog-kepler-position-v1
+                        sourceRevision: d41b0b0f05177509ea34d3533b81dca5f63c1d95c230a5e632a24bb8dac9e9b2
+                        positionToleranceKm: 0.001
+                      previewEligibility:
+                        { status: eligible-with-warnings, reason: CLEARANCE_UNVERIFIED }
+                      motion: { status: unsupported }
+                      clearance: { status: unsupported }
+                      gravityAssist: { status: unsupported }
+                    navigationPrediction:
+                      success: true
+                      association: same-response-navigation-sources
+                      prediction:
+                        status: supported
+                        solarSystemId: sol
+                        coordinateBasisId: stellar:sol:catalog-cartesian:v1
+                        positionEvaluationModelId: sol-catalog-kepler-position-v1
+                        predictionModelId: constant-speed-straight-legs-moving-targets-v1
+                        timeScaleId: stellar:unix-ms-uniform:v1
+                        sourceRevision: d41b0b0f05177509ea34d3533b81dca5f63c1d95c230a5e632a24bb8dac9e9b2
+                        classification: illustrative-not-eta
+                        scenarioCruiseSpeedKmPerSec: 150
+                        speedProvenance: caller-supplied-scenario
+                        departure:
+                          shipId: owned-ship-id
+                          epochMs: 1794614400000
+                          positionKm:
+                            { x: -68497108.89898615, y: 230490599.55439094, z: 6513204.619689254 }
+                        encounter:
+                          bodyId: sol-luna
+                          epochMs: 1795713802170
+                          positionKm:
+                            { x: 64474291.511722974, y: 133169650.84930696, z: -17879.967533573898 }
+                          convergence: { iterations: 16, residualMs: 0.133056640625 }
+                        arrival:
+                          marketId: sol-pluto-orbit
+                          hostBodyId: sol-pluto
+                          epochMs: 1831977600050
+                          positionKm:
+                            { x: 3146423889.109306, y: -4326655970.758481, z: -447745954.4471171 }
+                          hostPositionKm:
+                            { x: 3146424514.4662237, y: -4326653939.490068, z: -447745901.25648177 }
+                          convergence: { iterations: 7, residualMs: 0.3828125 }
+                        assumptions:
+                          legDistanceStraightLine: true
+                          constantScenarioSpeed: true
+                          accelerationBrakingOmitted: true
+                          gravityAndAssistEffectsOmitted: true
+                          departureFixedAtNavigationEpoch: true
+                          encounterAtBodyCenter: true
+                        warnings: [CLEARANCE_UNVERIFIED]
+                pairedPredictionSpeedRejected:
+                  summary: Invalid scenario speed rejects only the prediction; navigationState is unchanged
+                  value:
+                    success: true
+                    message: Solar system navigation positions evaluated
+                    playerName: PilotOne
+                    correlationId: 36ea198f-0df8-4fa9-82b3-7bdfe0d9fd66
+                    requestIdentity:
+                      operation: solar-system-get
+                      entityType: solar-system
+                      containerId: sol
+                    solarSystemId: sol
+                    navigationState: *pairedPredictionState
+                    navigationPrediction:
+                      success: false
+                      association: same-response-navigation-sources
+                      prediction:
+                        status: invalid
+                        reason: SCENARIO_SPEED_INVALID
+                        message: scenarioCruiseSpeedKmPerSec is required and must be a finite number in [120, 10000] km/s
+                pairedPredictionCandidateRequired:
+                  summary: Missing candidate rejects only prediction; zero-candidate navigationState is retained (stars/bodies omitted)
+                  value:
+                    success: true
+                    message: Solar system navigation positions evaluated
+                    playerName: PilotOne
+                    correlationId: 36ea198f-0df8-4fa9-82b3-7bdfe0d9fd66
+                    requestIdentity:
+                      { operation: solar-system-get, entityType: solar-system, containerId: sol }
+                    solarSystemId: sol
+                    navigationState:
+                      status: supported
+                      solarSystemId: sol
+                      coordinateBasisId: stellar:sol:catalog-cartesian:v1
+                      epochMs: 1794614400000
+                      departure: *pairedPredictionDeparture
+                      destination: *pairedPredictionDestination
+                      candidates: []
+                      provenance:
+                        evaluationModelId: sol-catalog-kepler-position-v1
+                        sourceRevision: 96bf89ea96b092e8c269fb204a8cdd3dbbd17e764a7b57ae27cc25f149f97d2b
+                        positionToleranceKm: 0.001
+                      previewEligibility:
+                        { status: eligible-with-warnings, reason: CLEARANCE_UNVERIFIED }
+                      motion: { status: unsupported }
+                      clearance: { status: unsupported }
+                      gravityAssist: { status: unsupported }
+                    navigationPrediction:
+                      success: false
+                      association: same-response-navigation-sources
+                      prediction:
+                        status: invalid
+                        reason: CANDIDATE_REQUIRED
+                        message: An explicit candidateBodyId is required
 
   /socket/solar-system-list:
     post:
@@ -532,6 +1188,14 @@ paths:
                     solarSystems: []
 components:
   schemas:
+    NavigationRouteEdgeBatchRequest:
+      $ref: '../../schemas/navigation-route-edge-batch-request.schema.json'
+    NavigationRouteEdgeBatchResponse:
+      $ref: '../../schemas/navigation-route-edge-batch-response.schema.json'
+    NavigationRouteEstimateRequest:
+      $ref: '../../schemas/navigation-route-estimate-request.schema.json'
+    NavigationRouteEstimateResponse:
+      $ref: '../../schemas/navigation-route-estimate-response.schema.json'
     BlackHoleProperties:
       $ref: '../../schemas/black-hole-properties.schema.json'
     SolarSystemGetRequest:

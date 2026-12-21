@@ -158,6 +158,8 @@ function createCelestialModelArtifacts({
       // body whose position is the origin for semiMajorAxisKm. Absent for bodies
       // that orbit a star directly.
       anchorBodyId: { type: String, default: null },
+      circumbinary: { type: Boolean, default: undefined },
+      circumbinaryStarIds: { type: [String], default: undefined },
     },
     { _id: false }
   );

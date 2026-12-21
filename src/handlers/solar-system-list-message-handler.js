@@ -4,6 +4,7 @@ const { SOLAR_SYSTEM_LIST_RESPONSE_EVENT } = require('../model/solar-system-list
 const { getSolarSystemRegistry } = require('../model/solar-system-registry');
 const { matchesSolarSystemSearch } = require('../model/solar-system-search');
 const { attachRequestId } = require('./handler-utils');
+const { publicCatalogRecord } = require('./context/seeded-catalog-read');
 const {
   compareIds,
   compareNames,
@@ -55,7 +56,9 @@ class SolarSystemListMessageHandler {
       return fail('Player is not registered', playerName);
     }
 
-    const registry = getSolarSystemRegistry();
+    const registry = this.context.versionedSeeding
+      ? (await this.context.databaseService.getSolarSystems()).map(publicCatalogRecord)
+      : getSolarSystemRegistry();
     const source = this.context.toNonEmptyString(payload?.source).toLowerCase();
     if (source && !VALID_SOURCES.has(source)) {
       return fail(`source must be one of: ${[...VALID_SOURCES].join(', ')}`, player.playerName);
@@ -150,10 +153,7 @@ class SolarSystemListMessageHandler {
           system.planetCount || 0,
           live.planetCounts.get(system.id) || 0
         );
-        enriched.moonCount = Math.max(
-          system.moonCount || 0,
-          live.moonCounts.get(system.id) || 0
-        );
+        enriched.moonCount = Math.max(system.moonCount || 0, live.moonCounts.get(system.id) || 0);
         enriched.asteroidCount = Math.max(
           system.asteroidCount || 0,
           live.asteroidCounts.get(system.id) || 0

@@ -76,8 +76,11 @@ async function seedSolarSystemCelestialBodiesAsync(ctx, request = {}) {
 
     // Bulk checkpoints precede lazy catalog state, including force/cache hits.
     // Incomplete or drifted deployments must fail closed without seed writes.
-    if (solarSystemId !== 'sol' && solarSystemId !== 'exo-gj-9066' &&
-        typeof ctx.databaseService.getNonSolBulkSeedState === 'function') {
+    if (
+      solarSystemId !== 'sol' &&
+      solarSystemId !== 'exo-gj-9066' &&
+      typeof ctx.databaseService.getNonSolBulkSeedState === 'function'
+    ) {
       const state = await ctx.databaseService.getNonSolBulkSeedState(solarSystemId);
       if (state) {
         if (force) throw new Error('Force catalog refresh of bulk seed is blocked');
@@ -85,43 +88,72 @@ async function seedSolarSystemCelestialBodiesAsync(ctx, request = {}) {
         reconcileBulkSeed(state, persisted);
         if (typeof ctx.databaseService.getNonSolMarketDensityState === 'function') {
           const density = await ctx.databaseService.getNonSolMarketDensityState(solarSystemId);
-          if (density) reconcileDensityMarkets(density,
-            await ctx.databaseService.getMarkets({ solarSystemId }), state);
+          if (density)
+            reconcileDensityMarkets(
+              density,
+              await ctx.databaseService.getMarkets({ solarSystemId }),
+              state
+            );
         }
         const normalized = persisted.map((body) => ctx.normalizeCelestialBody(body));
         for (const [key, value] of ctx.celestialBodiesById.entries()) {
           if (value.spatial?.solarSystemId === solarSystemId) ctx.celestialBodiesById.delete(key);
         }
         for (const body of normalized) ctx.celestialBodiesById.set(body.id, body);
-        return { success: true, solarSystemId, seedVersion, bodyCount: persisted.length, source: 'database-cache' };
+        return {
+          success: true,
+          solarSystemId,
+          seedVersion,
+          bodyCount: persisted.length,
+          source: 'database-cache',
+        };
       }
     }
 
     // P6 has its own durable checkpoint, independent of the lazy catalog marker.
     // Consult it even on cache hits/force, before ANY catalog body writes.
-    if (solarSystemId === 'exo-gj-9066' &&
-        typeof ctx.databaseService.getCopperValeSeedLifecycleState === 'function') {
+    if (
+      solarSystemId === 'exo-gj-9066' &&
+      typeof ctx.databaseService.getCopperValeSeedLifecycleState === 'function'
+    ) {
       const state = await ctx.databaseService.getCopperValeSeedLifecycleState();
       if (state && state.status !== 'rolled-back') {
         const preview = previewCopperValeP4();
         const persisted = await ctx.databaseService.getCelestialBodies({ solarSystemId });
-        const approvedCatalog = buildSeededCelestialBodiesForSolarSystem(solarSystemId, preview.epoch);
+        const approvedCatalog = buildSeededCelestialBodiesForSolarSystem(
+          solarSystemId,
+          preview.epoch
+        );
         const report = reconcileCopperValeCatalog(state, persisted, approvedCatalog, preview);
         if (!report.matches) {
           const changed = report.bodies.flatMap((body) =>
-            body.seedOwned.map((delta) => `${body.id}.${delta.field}`));
-          throw new Error(`Approved P6 seed-owned mismatch; owner reconciliation required: ${changed.join(', ')}`);
+            body.seedOwned.map((delta) => `${body.id}.${delta.field}`)
+          );
+          throw new Error(
+            `Approved P6 seed-owned mismatch; owner reconciliation required: ${changed.join(', ')}`
+          );
         }
-        if (force) throw new Error('Force catalog refresh of approved P6 is blocked pending owner review');
+        if (force)
+          throw new Error('Force catalog refresh of approved P6 is blocked pending owner review');
         const normalizedBodies = persisted.map((body) => ctx.normalizeCelestialBody(body));
         if (!isCurrentVersion) {
-          await ctx.databaseService.setSolarSystemCelestialSeedState(solarSystemId, seedVersion, preview.epoch);
+          await ctx.databaseService.setSolarSystemCelestialSeedState(
+            solarSystemId,
+            seedVersion,
+            preview.epoch
+          );
         }
         for (const [key, value] of ctx.celestialBodiesById.entries()) {
           if (value.spatial?.solarSystemId === solarSystemId) ctx.celestialBodiesById.delete(key);
         }
         for (const body of normalizedBodies) ctx.celestialBodiesById.set(body.id, body);
-        return { success: true, solarSystemId, seedVersion, bodyCount: persisted.length, source: 'database-cache' };
+        return {
+          success: true,
+          solarSystemId,
+          seedVersion,
+          bodyCount: persisted.length,
+          source: 'database-cache',
+        };
       }
     }
 
@@ -283,7 +315,8 @@ async function getSolarSystemLiveCountsAsync(ctx) {
       if (
         typeof db.getMarketCountsBySolarSystem !== 'function' ||
         typeof db.getCelestialBodyCountsBySolarSystem !== 'function'
-      ) return null;
+      )
+        return null;
       const [marketCounts, asteroidCounts, planetCounts, moonCounts] = await Promise.all([
         db.getMarketCountsBySolarSystem(),
         db.getCelestialBodyCountsBySolarSystem('asteroid'),
@@ -353,7 +386,8 @@ async function getCelestialBodiesAsync(ctx, query = {}) {
       return true;
     });
 
-  const fromDb = await ctx.withDbOrNull('fetching celestial bodies from DB', (databaseService) =>
+  const read = query.strict ? ctx.withDb.bind(ctx) : ctx.withDbOrNull.bind(ctx);
+  const fromDb = await read('fetching celestial bodies from DB', (databaseService) =>
     databaseService.getCelestialBodies({
       solarSystemId: normalizedSolarSystemId || undefined,
       createdByCharacterId: normalizedCreatedByCharacterId || undefined,
@@ -364,8 +398,10 @@ async function getCelestialBodiesAsync(ctx, query = {}) {
 
   if (Array.isArray(fromDb)) {
     const mergedById = new Map();
-    for (const celestialBody of cacheMatches) {
-      mergedById.set(celestialBody.id, celestialBody);
+    if (!query.strict) {
+      for (const celestialBody of cacheMatches) {
+        mergedById.set(celestialBody.id, celestialBody);
+      }
     }
 
     for (const celestialBody of fromDb) {
@@ -395,6 +431,9 @@ async function getCelestialBodiesAsync(ctx, query = {}) {
     return results;
   }
 
+  if (query.strict && ctx.databaseService) {
+    throw new Error('Celestial body storage returned no result');
+  }
   return cacheMatches;
 }
 
@@ -513,7 +552,8 @@ async function getCelestialBodiesNearPositionAsync(ctx, query) {
     })
     .filter((entry) => Boolean(entry));
 
-  const fromDb = await ctx.withDbOrNull('finding celestial bodies from DB', (databaseService) =>
+  const read = query.strict ? ctx.withDb.bind(ctx) : ctx.withDbOrNull.bind(ctx);
+  const fromDb = await read('finding celestial bodies from DB', (databaseService) =>
     databaseService.findCelestialBodiesNearPosition({
       solarSystemId,
       positionKm,
@@ -535,14 +575,18 @@ async function getCelestialBodiesNearPositionAsync(ctx, query) {
     });
 
     const mergedById = new Map();
-    for (const entry of cacheResults) {
-      mergedById.set(entry.celestialBody.id, entry);
+    if (!query.strict) {
+      for (const entry of cacheResults) {
+        mergedById.set(entry.celestialBody.id, entry);
+      }
     }
     for (const entry of fromDbResults) {
       mergedById.set(entry.celestialBody.id, entry);
     }
 
     results = [...mergedById.values()].sort((left, right) => left.distanceKm - right.distanceKm);
+  } else if (query.strict && ctx.databaseService) {
+    throw new Error('Celestial body storage returned no result');
   } else {
     results = cacheResults.sort((left, right) => left.distanceKm - right.distanceKm);
   }

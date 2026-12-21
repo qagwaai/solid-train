@@ -64,6 +64,20 @@ class DatabaseService {
     this.log = (line, logOptions = {}) => this.logger.log(line, logOptions);
   }
 
+  async getNavigationGameClock() {
+    const document = await GameStateDocument.findOne({ key: 'navigation-game-clock-v1' }).lean();
+    return document?.value || null;
+  }
+
+  async putNavigationGameClock(value) {
+    const document = await GameStateDocument.findOneAndUpdate(
+      { key: 'navigation-game-clock-v1' },
+      { $set: { key: 'navigation-game-clock-v1', value, updatedAt: new Date() } },
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
+    ).lean();
+    return document?.value || null;
+  }
+
   /**
    * Normalize user-provided string input; returns empty string when invalid.
    * @param {unknown} value
@@ -290,6 +304,16 @@ class DatabaseService {
     );
   }
 
+  async addStarterCharacter(playerName, characterData) {
+    return playerCharacterService.addCharacter(
+      this,
+      Player,
+      playerName,
+      this.normalizeCharacterUpdatesForPersistence(characterData),
+      true
+    );
+  }
+
   /**
    * Get all characters for a player
    * @param {string} playerName
@@ -318,6 +342,75 @@ class DatabaseService {
    */
   async updateCharacter(playerName, characterId, updates) {
     return playerCharacterService.updateCharacter(this, Player, playerName, characterId, updates);
+  }
+
+  async commitNavigationPlacement(playerName, characterId, ship, attestation) {
+    return playerCharacterService.commitNavigationPlacement(
+      this,
+      Player,
+      playerName,
+      characterId,
+      ship,
+      attestation
+    );
+  }
+
+  async reserveShipListing(marketId, solarSystemId, itemId, transactionId, unitPrice) {
+    const result = await Market.findOneAndUpdate(
+      {
+        marketId,
+        solarSystemId,
+        shipListings: {
+          $elemMatch: {
+            itemId,
+            status: 'available',
+            quantityAvailable: 1,
+            unitPrice,
+            purchaseTransactionId: { $exists: false },
+          },
+        },
+      },
+      {
+        $set: {
+          'shipListings.$.status': 'sold',
+          'shipListings.$.quantityAvailable': 0,
+          'shipListings.$.purchaseTransactionId': transactionId,
+        },
+      },
+      { returnDocument: 'after', runValidators: true }
+    );
+    return result ? result.toObject() : null;
+  }
+
+  async completeShipListingPurchase(marketId, solarSystemId, itemId, entry) {
+    const result = await Market.findOneAndUpdate(
+      {
+        marketId,
+        solarSystemId,
+        shipListings: { $elemMatch: { itemId, purchaseTransactionId: entry.transactionId } },
+        ledger: { $not: { $elemMatch: { transactionId: entry.transactionId } } },
+      },
+      { $push: { ledger: entry } },
+      { returnDocument: 'after', runValidators: true }
+    );
+    return result ? result.toObject() : null;
+  }
+
+  async releaseShipListing(marketId, solarSystemId, itemId, transactionId, reversal) {
+    const result = await Market.findOneAndUpdate(
+      {
+        marketId,
+        solarSystemId,
+        shipListings: { $elemMatch: { itemId, purchaseTransactionId: transactionId } },
+      },
+      {
+        $set: { 'shipListings.$.status': 'available', 'shipListings.$.quantityAvailable': 1 },
+        $unset: { 'shipListings.$.purchaseTransactionId': '' },
+        ...(reversal ? { $push: { ledger: reversal } } : {}),
+      },
+      { returnDocument: 'after', runValidators: true }
+    );
+    return result ? result.toObject() : null;
   }
 
   /**
@@ -788,6 +881,18 @@ class DatabaseService {
 
   async getMarkets(query = {}) {
     return marketQueryService.getMarkets(this, Market, query);
+  }
+
+  async getMarketById(marketId, solarSystemId = '') {
+    return marketQueryService.getMarketById(this, Market, marketId, solarSystemId);
+  }
+
+  async updateMarketInventory(before, after) {
+    return marketWriteService.updateMarketInventory(Market, before, after);
+  }
+
+  async appendMarketLedger(marketId, solarSystemId, entry) {
+    return marketWriteService.appendMarketLedger(Market, marketId, solarSystemId, entry);
   }
 
   async getMarketCountsBySolarSystem() {

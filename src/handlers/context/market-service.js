@@ -14,6 +14,10 @@ const {
   buildSeededMarketsForSolarSystem,
 } = require('../../model/solar-system-market-seed');
 const { SHIP_MARKET_CATALOG_BY_ID } = require('../../model/ship-market-catalog');
+const {
+  preparePurchasedNavigationPlacementAsync,
+  commitPurchasedNavigationPlacementAsync,
+} = require('./navigation-state-service');
 
 const DEFAULT_RESTOCK_INTERVAL_MINUTES = 60;
 const ASTRONOMICAL_UNIT_KM = 149_597_870.7;
@@ -87,7 +91,7 @@ async function seedSolarSystemMarketsAsync(ctx, request = {}) {
       };
     }
     for (const market of payloads) {
-      ctx.cacheMarket(market);
+      if (!ctx.versionedSeeding) ctx.cacheMarket(market);
     }
 
     return {
@@ -206,13 +210,16 @@ async function getMarketsAsync(ctx, query = {}) {
   const normalizedSolarSystemId = ctx.toNonEmptyString(query?.solarSystemId).toLowerCase();
   const nowTimestamp = ctx.toNonEmptyString(query?.asOf) || ctx.getCurrentTimestamp();
 
+  if (ctx.versionedSeeding && typeof ctx.databaseService?.getMarkets !== 'function') {
+    throw new Error('Market storage is unavailable');
+  }
   // A fresh context must not serve bootstrap placeholders over persisted records.
   // This is a read only hydration, not a seed or a station repair.
   if (ctx.databaseService && typeof ctx.databaseService.getMarkets === 'function') {
     const persisted = await ctx.databaseService.getMarkets(
       normalizedSolarSystemId ? { solarSystemId: normalizedSolarSystemId } : {}
     );
-    if (persisted.length > 0) {
+    if (persisted.length > 0 || ctx.versionedSeeding) {
       for (const [key, market] of ctx.marketsByKey) {
         if (!normalizedSolarSystemId || market.solarSystemId === normalizedSolarSystemId) {
           ctx.marketsByKey.delete(key);
@@ -261,7 +268,7 @@ async function getMarketsByLocationAsync(ctx, query = {}) {
   const maxDistanceKm = distanceAu * ASTRONOMICAL_UNIT_KM;
   let systemMarkets = await getMarketsAsync(ctx, { solarSystemId, asOf });
 
-  if (systemMarkets.length === 0) {
+  if (systemMarkets.length === 0 && !ctx.versionedSeeding) {
     const seededMarkets = buildSeededMarketsForSolarSystem(solarSystemId, asOf);
     if (seededMarkets.length > 0) {
       for (const seededMarket of seededMarkets) {
@@ -322,7 +329,7 @@ async function getMarketQuoteAsync(ctx, request = {}) {
   const quantity = Number.isInteger(request.quantity) ? request.quantity : Number(request.quantity);
   const asOf = ctx.toNonEmptyString(request.asOf) || ctx.getCurrentTimestamp();
 
-  const market = ctx.getMarket(marketId, solarSystemId);
+  const market = await ctx.getMarketAsync(marketId, solarSystemId);
   if (!market) {
     return { success: false, reason: 'MARKET_NOT_FOUND' };
   }
@@ -389,7 +396,7 @@ async function getMarketInventoryAsync(ctx, query = {}) {
   const limit = Number.isInteger(query?.limit) && query.limit > 0 ? query.limit : 50;
   const asOf = ctx.toNonEmptyString(query?.asOf) || ctx.getCurrentTimestamp();
 
-  const market = ctx.getMarket(marketId, solarSystemId);
+  const market = await ctx.getMarketAsync(marketId, solarSystemId);
   if (!market) {
     return {
       success: false,
@@ -448,7 +455,7 @@ async function getMarketLedgerAsync(ctx, query = {}) {
   const startAt = ctx.toNonEmptyString(query?.startAt);
   const endAt = ctx.toNonEmptyString(query?.endAt);
 
-  const market = ctx.getMarket(marketId, solarSystemId);
+  const market = await ctx.getMarketAsync(marketId, solarSystemId);
   if (!market) {
     return {
       success: false,
@@ -506,7 +513,8 @@ async function getCharacterTradeItemsAsync(ctx, playerName, characterId, itemId)
   const ships = Array.isArray(character.ships) ? character.ships : [];
   const containers = await Promise.all(
     ships.map((ship) =>
-      ctx.getItemsByContainerAsync(ITEM_CONTAINER_TYPE.SHIP, ctx.toNonEmptyString(ship.id))
+      ctx.getItemsByContainerAsync(ITEM_CONTAINER_TYPE.SHIP, ctx.toNonEmptyString(ship.id),
+        { strict: ctx.versionedSeeding === true })
     )
   );
 
@@ -522,12 +530,19 @@ async function getCharacterTradeItemsAsync(ctx, playerName, characterId, itemId)
 }
 
 async function applyMarketStockDeltaAsync(ctx, marketId, solarSystemId, itemId, delta) {
-  const market = ctx.getMarket(marketId, solarSystemId);
+  const market = await ctx.getMarketAsync(marketId, solarSystemId);
   if (!market) {
     return false;
   }
 
-  const nextMarket = ctx.normalizeMarket({ ...market });
+  const nextMarket = ctx.versionedSeeding
+    ? applyMarketRestock(ctx, ctx.normalizeMarket({ ...market }), ctx.getCurrentTimestamp())
+    : ctx.normalizeMarket({ ...market });
+  const target = nextMarket.inventory.find((entry) => entry.itemId === itemId);
+  if (ctx.versionedSeeding && (!target || target.stock + delta < 0 ||
+      target.stock + delta > target.maxStock)) {
+    throw new Error('Market stock change exceeds available capacity');
+  }
   nextMarket.inventory = nextMarket.inventory.map((entry) => {
     if (entry.itemId !== itemId) {
       return entry;
@@ -540,7 +555,15 @@ async function applyMarketStockDeltaAsync(ctx, marketId, solarSystemId, itemId, 
     };
   });
 
-  ctx.cacheMarket(nextMarket);
+  if (ctx.versionedSeeding) {
+    if (typeof ctx.databaseService?.updateMarketInventory !== 'function') {
+      throw new Error('Market inventory storage is unavailable');
+    }
+    const stored = await ctx.databaseService.updateMarketInventory(market, nextMarket);
+    ctx.cacheMarket(stored);
+  } else {
+    ctx.cacheMarket(nextMarket);
+  }
   return true;
 }
 
@@ -560,14 +583,25 @@ async function appendCharacterLedgerEntryAsync(ctx, playerName, characterId, ent
 }
 
 async function appendMarketLedgerEntryAsync(ctx, marketId, solarSystemId, entry) {
-  const market = ctx.getMarket(marketId, solarSystemId);
+  const market = await ctx.getMarketAsync(marketId, solarSystemId);
   if (!market) {
     return false;
   }
 
-  const nextMarket = ctx.normalizeMarket({ ...market });
-  nextMarket.ledger = [...nextMarket.ledger, ctx.normalizeMarketLedgerEntry(entry)];
-  ctx.cacheMarket(nextMarket);
+  const normalized = ctx.normalizeMarketLedgerEntry(entry);
+  if (ctx.versionedSeeding) {
+    if (typeof ctx.databaseService?.appendMarketLedger !== 'function') {
+      throw new Error('Market ledger storage is unavailable');
+    }
+    const stored = await ctx.databaseService.appendMarketLedger(
+      market.marketId, market.solarSystemId, normalized
+    );
+    ctx.cacheMarket(stored);
+  } else {
+    const nextMarket = ctx.normalizeMarket({ ...market });
+    nextMarket.ledger = [...nextMarket.ledger, normalized];
+    ctx.cacheMarket(nextMarket);
+  }
   return true;
 }
 
@@ -583,10 +617,11 @@ async function addTradeItemToCharacterAsync(ctx, player, character, itemId, quan
 
   if (tradeItems.length > 0) {
     const target = tradeItems[0];
-    await ctx.updateItemAsync(target.id, {
+    const updated = await ctx.updateItemAsync(target.id, {
       quantity: target.quantity + quantity,
       updatedAt: now,
-    });
+    }, { strict: ctx.versionedSeeding === true });
+    if (!updated) throw new Error('Purchased item update failed');
     return true;
   }
 
@@ -633,10 +668,11 @@ async function removeTradeItemFromCharacterAsync(ctx, playerName, characterId, i
     }
 
     if (item.quantity > remaining) {
-      await ctx.updateItemAsync(item.id, {
+      const updated = await ctx.updateItemAsync(item.id, {
         quantity: item.quantity - remaining,
         updatedAt: ctx.getCurrentTimestamp(),
-      });
+      }, { strict: ctx.versionedSeeding === true });
+      if (!updated) throw new Error('Sold item update failed');
       remaining = 0;
       break;
     }
@@ -660,7 +696,7 @@ async function applyMarketShipListingAvailabilityAsync(
   quantityAvailable,
   status
 ) {
-  const market = ctx.getMarket(marketId, solarSystemId);
+  const market = await ctx.getMarketAsync(marketId, solarSystemId);
   if (!market) {
     return false;
   }
@@ -713,6 +749,13 @@ async function addPurchasedShipToCharacterAsync(
   const starterInventory = Array.isArray(shipCatalogEntry?.starterInventory)
     ? shipCatalogEntry.starterInventory
     : [];
+  const placement = await preparePurchasedNavigationPlacementAsync(
+    ctx,
+    player.playerName,
+    market.marketId,
+    market.solarSystemId,
+    Date.parse(now)
+  );
 
   const createdItems = starterInventory.map((entry, index) => ({
     id: `${generatedShipId}-starter-${ctx.toNonEmptyString(entry.itemType)}-${index + 1}`,
@@ -757,8 +800,12 @@ async function addPurchasedShipToCharacterAsync(
       itemType: item.itemType,
     })),
     spatial: {
-      ...marketPosition,
-      epochMs: Number.isFinite(Date.parse(now)) ? Date.parse(now) : marketPosition.epochMs,
+      ...(placement.status === 'supported'
+        ? placement.spatial
+        : {
+            ...marketPosition,
+            epochMs: Number.isFinite(Date.parse(now)) ? Date.parse(now) : marketPosition.epochMs,
+          }),
     },
     launchable: true,
     damageProfile: null,
@@ -791,6 +838,7 @@ async function addPurchasedShipToCharacterAsync(
   return {
     ship: createdShip,
     itemIds: createdItems.map((item) => item.id),
+    placement,
   };
 }
 
@@ -805,7 +853,7 @@ async function executeShipPurchaseTransactionAsync(ctx, request = {}, player, ch
     return { success: false, reason: 'INVALID_QUANTITY' };
   }
 
-  const market = ctx.getMarket(marketId, solarSystemId);
+  const market = await ctx.getMarketAsync(marketId, solarSystemId);
   if (!market) {
     return { success: false, reason: 'MARKET_NOT_FOUND' };
   }
@@ -813,6 +861,11 @@ async function executeShipPurchaseTransactionAsync(ctx, request = {}, player, ch
   const shipCatalogEntry = SHIP_MARKET_CATALOG_BY_ID.get(itemId);
   if (!shipCatalogEntry) {
     return { success: false, reason: 'ITEM_NOT_FOUND' };
+  }
+
+  const transactionId = ctx.toNonEmptyString(request.transactionId) || requestId || ctx.createId();
+  if (character.creditLedger?.some((entry) => entry.referenceId === transactionId)) {
+    return { success: false, reason: 'TRANSACTION_ALREADY_PROCESSED' };
   }
 
   const shipListings = Array.isArray(market.shipListings) ? market.shipListings : [];
@@ -833,7 +886,6 @@ async function executeShipPurchaseTransactionAsync(ctx, request = {}, player, ch
     return { success: false, reason: 'INSUFFICIENT_CREDITS' };
   }
 
-  const transactionId = ctx.toNonEmptyString(request.transactionId) || ctx.createId();
   const timestamp = ctx.getCurrentTimestamp();
   const characterLedgerEntry = {
     type: 'take',
@@ -861,8 +913,21 @@ async function executeShipPurchaseTransactionAsync(ctx, request = {}, player, ch
   let marketLedgerApplied = false;
   let createdShip = null;
   let createdItemIds = [];
+  let placement;
 
   try {
+    if (ctx.databaseService) {
+      const reserved = await ctx.databaseService.reserveShipListing(
+        marketId,
+        solarSystemId,
+        itemId,
+        transactionId,
+        totalPrice
+      );
+      if (!reserved) return { success: false, reason: 'ITEM_NOT_TRADEABLE' };
+      ctx.cacheMarket(reserved);
+      listingApplied = true;
+    }
     const listingUpdated = await applyMarketShipListingAvailabilityAsync(
       ctx,
       marketId,
@@ -886,19 +951,43 @@ async function executeShipPurchaseTransactionAsync(ctx, request = {}, player, ch
     );
     createdShip = shipCreation.ship;
     createdItemIds = shipCreation.itemIds;
+    placement = shipCreation.placement;
     shipApplied = true;
 
-    await appendCharacterLedgerEntryAsync(
+    const ledgerWritten = await appendCharacterLedgerEntryAsync(
       ctx,
       player.playerName,
       character.id,
       characterLedgerEntry
     );
+    if (!ledgerWritten) throw new Error('Ship purchase character ledger write failed');
     characterLedgerApplied = true;
 
-    await appendMarketLedgerEntryAsync(ctx, marketId, solarSystemId, marketLedgerEntry);
+    if (ctx.databaseService) {
+      const completed = await ctx.databaseService.completeShipListingPurchase(
+        marketId,
+        solarSystemId,
+        itemId,
+        marketLedgerEntry
+      );
+      if (!completed) throw new Error('Ship purchase persisted market completion conflicted');
+      ctx.cacheMarket(completed);
+    } else if (!(await appendMarketLedgerEntryAsync(ctx, marketId, solarSystemId, marketLedgerEntry))) {
+      throw new Error('Ship purchase market ledger write failed');
+    }
     marketLedgerApplied = true;
 
+    const navigationPlacement =
+      placement.status === 'supported'
+        ? await commitPurchasedNavigationPlacementAsync(
+            ctx,
+            player.playerName,
+            character.id,
+            createdShip,
+            transactionId,
+            placement
+          )
+        : placement;
     const updatedCharacter = ctx.findCharacter(player.playerName, character.id);
     return {
       success: true,
@@ -923,18 +1012,21 @@ async function executeShipPurchaseTransactionAsync(ctx, request = {}, player, ch
           tier: createdShip.tier,
           inventory: createdShip.inventory,
           ownership: createdShip.ownership,
+          navigationPlacement,
         },
       },
     };
   } catch (error) {
+    let reversal;
     if (marketLedgerApplied) {
-      await appendMarketLedgerEntryAsync(ctx, marketId, solarSystemId, {
+      reversal = {
         ...marketLedgerEntry,
         transactionId: ctx.createId(),
         direction: 'reversal',
         reversalOfTransactionId: transactionId,
         timestamp: ctx.getCurrentTimestamp(),
-      });
+      };
+      if (!ctx.databaseService) await appendMarketLedgerEntryAsync(ctx, marketId, solarSystemId, reversal);
     }
 
     if (characterLedgerApplied) {
@@ -959,6 +1051,18 @@ async function executeShipPurchaseTransactionAsync(ctx, request = {}, player, ch
     }
 
     if (listingApplied) {
+      if (ctx.databaseService) {
+        const released = await ctx.databaseService.releaseShipListing(
+          marketId,
+          solarSystemId,
+          itemId,
+          transactionId,
+          reversal
+        );
+        if (!released)
+          throw new Error('Ship purchase reservation rollback conflicted', { cause: error });
+        ctx.cacheMarket(released);
+      }
       await applyMarketShipListingAvailabilityAsync(
         ctx,
         marketId,
@@ -995,12 +1099,20 @@ async function executeMarketTransactionAsync(ctx, request = {}) {
     return { success: false, reason: 'PLAYER_NOT_REGISTERED' };
   }
 
+  const isShipPurchase = direction === 'buy' && SHIP_MARKET_CATALOG_BY_ID.has(itemId);
+  if (isShipPurchase && ctx.databaseService) {
+    try {
+      await ctx.getCharactersAsync(player.playerName, { strict: true });
+    } catch (error) {
+      ctx.log(`[context] Ship purchase character read failed: ${error.message}`);
+      return { success: false, reason: 'TRANSACTION_FAILED' };
+    }
+  }
   const character = ctx.findCharacter(player.playerName, characterId);
   if (!character) {
     return { success: false, reason: 'CHARACTER_NOT_FOUND' };
   }
 
-  const isShipPurchase = direction === 'buy' && SHIP_MARKET_CATALOG_BY_ID.has(itemId);
   if (isShipPurchase) {
     return executeShipPurchaseTransactionAsync(ctx, request, player, character);
   }
@@ -1066,19 +1178,21 @@ async function executeMarketTransactionAsync(ctx, request = {}) {
 
   let stockApplied = false;
   let itemsApplied;
+  let itemMutationStarted = false;
   let characterLedgerApplied = false;
   let marketLedgerApplied = false;
 
   try {
-    await applyMarketStockDeltaAsync(
+    if (!(await applyMarketStockDeltaAsync(
       ctx,
       marketId,
       solarSystemId,
       itemId,
       direction === 'buy' ? -quantity : quantity
-    );
+    ))) throw new Error('Market stock mutation failed');
     stockApplied = true;
 
+    itemMutationStarted = true;
     if (direction === 'buy') {
       itemsApplied = await addTradeItemToCharacterAsync(ctx, player, character, itemId, quantity);
     } else {
@@ -1103,7 +1217,9 @@ async function executeMarketTransactionAsync(ctx, request = {}) {
     );
     characterLedgerApplied = true;
 
-    await appendMarketLedgerEntryAsync(ctx, marketId, solarSystemId, marketLedgerEntry);
+    if (!(await appendMarketLedgerEntryAsync(ctx, marketId, solarSystemId, marketLedgerEntry))) {
+      throw new Error('Market ledger mutation failed');
+    }
     marketLedgerApplied = true;
 
     const updatedCharacter = ctx.findCharacter(player.playerName, character.id);
@@ -1160,11 +1276,14 @@ async function executeMarketTransactionAsync(ctx, request = {}) {
       });
     }
 
-    ctx.log(`[context] Market transaction failed: ${error.message}`);
+    ctx.log(`[context] Market transaction failed: ${error.message}` +
+      (ctx.versionedSeeding && itemMutationStarted
+        ? '; player item changes may require manual reconciliation' : ''));
     return {
       success: false,
       reason:
-        characterLedgerApplied || marketLedgerApplied
+        (characterLedgerApplied || marketLedgerApplied) &&
+        !(ctx.versionedSeeding && itemMutationStarted)
           ? 'PARTIAL_WRITE_REVERSED'
           : 'TRANSACTION_FAILED',
     };

@@ -2,8 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
-const { createServer } = require('../src/server');
 const {
+  createTestServer,
   listen,
   connectClient,
   closeClient,
@@ -40,7 +40,7 @@ async function addCharacter(client, playerName, sessionKey, characterName) {
 }
 
 test('Option3 market negative: listing creation with cross-player owner is forbidden', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
   const creatorClient = connectClient(port);
   const intruderClient = connectClient(port);
@@ -97,7 +97,7 @@ test('Option3 market negative: listing creation with cross-player owner is forbi
 });
 
 test('Option3 market positive: listing creation with valid player-character owner succeeds', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
   const client = connectClient(port);
 
@@ -152,7 +152,7 @@ test('Option3 market positive: listing creation with valid player-character owne
 });
 
 test('Option3 market negative: listing creation rejects non-player-character owner types', async () => {
-  const { server, io } = createServer();
+  const { server, io } = createTestServer();
   const port = await listen(server);
   const client = connectClient(port);
 

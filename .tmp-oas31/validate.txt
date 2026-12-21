@@ -1,1 +1,0 @@
-.tmp-oas31/api/openapi.yaml is valid
