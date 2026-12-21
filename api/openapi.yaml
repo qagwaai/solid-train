@@ -11,8 +11,11 @@ info:
     Register and login require UUID v4 correlation and return typed outcomes;
     registration and login remain separate operations.
     Pre-release 4.0.0 celestial clarification: canonical bodies require bodyType,
-    surfaceArchetype, explicit state, spatial and observability. Stellar source
-    fields, shared orbital elements, and physical provenance/selection semantics
+    surfaceArchetype, explicit state, spatial and observability. The planetType
+    field is a physical-family classification independent of
+    surfaceArchetype; seeded planets may use unclassified with a documented
+    reason. Field provenance distinguishes unknown and modeled values.
+    Stellar source fields, shared orbital elements, and physical provenance/selection semantics
     are documented in the Celestial and SolarSystem modules and
     docs/celestial-body-contract.md. Catalog positions are seed-time snapshots.
     Copper Vale's approved durable P6 baseline takes precedence over ordinary

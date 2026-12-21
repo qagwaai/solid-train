@@ -75,6 +75,16 @@ function isInterstellarCometDesignation(designation) {
   return /^\d+I(?:\/|$)/i.test(designation.replace(/^0+/, ''));
 }
 
+function retainUnchangedSnapshotDate(previous, next) {
+  const { snapshotDate: previousDate, ...previousContent } = previous;
+  const { snapshotDate: nextDate, ...nextContent } = next;
+  return {
+    ...next,
+    snapshotDate:
+      JSON.stringify(previousContent) === JSON.stringify(nextContent) ? previousDate : nextDate,
+  };
+}
+
 function decodeHtml(value) {
   return cheerio
     .load(value)
@@ -220,11 +230,10 @@ async function main() {
   ];
 
   for (const snapshot of snapshots) {
-    fs.writeFileSync(
-      path.join(DATA_DIR, snapshot.fileName),
-      `${JSON.stringify(snapshot.data, null, 2)}\n`,
-      'utf8'
-    );
+    const filePath = path.join(DATA_DIR, snapshot.fileName);
+    const previous = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    const data = retainUnchangedSnapshotDate(previous, snapshot.data);
+    fs.writeFileSync(filePath, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
   }
   console.log(
     `Wrote ${comets.length} MPC comets and ${satellites.length} JPL satellites (${snapshotDate})`
@@ -243,4 +252,5 @@ module.exports = {
   isInterstellarCometDesignation,
   parseJplSatellites,
   parseMpcComets,
+  retainUnchangedSnapshotDate,
 };

@@ -252,7 +252,10 @@
         "atmosphere": { "$ref": "./atmosphere.schema.json" },
         "discovery": { "type": ["object", "null"], "additionalProperties": true },
         "magnitudes": { "type": ["object", "null"], "additionalProperties": true },
-        "planetType": { "type": ["string", "null"] },
+        "planetType": {
+          "type": ["string", "null"],
+          "description": "Physical planet family independent of appearance. Seeded planets may use unclassified with a provenance reason; modeled classifications are not observations."
+        },
         "hygId": { "type": ["string", "null"] },
         "hipId": { "type": ["string", "null"] },
         "hdId": { "type": ["string", "null"] },

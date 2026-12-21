@@ -12,7 +12,7 @@
       "additionalProperties": false,
       "required": ["origin", "sourceReferences", "fieldSources"],
       "properties": {
-        "origin": { "enum": ["catalog", "hypothetical", "gameplay-exception"] },
+        "origin": { "enum": ["catalog", "hypothetical", "gameplay-exception", "unknown"] },
         "sourceReferences": {
           "type": "array",
           "uniqueItems": true,
@@ -26,7 +26,7 @@
             "required": ["field", "derivation", "reference"],
             "properties": {
               "field": { "type": "string", "pattern": "\\S" },
-              "derivation": { "enum": ["observed", "estimated", "seeded", "authored"] },
+              "derivation": { "enum": ["observed", "estimated", "seeded", "authored", "unknown"] },
               "reference": { "type": ["string", "null"], "pattern": "\\S" },
               "uncertainty": { "type": ["string", "null"], "pattern": "\\S" }
             },

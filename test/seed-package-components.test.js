@@ -15,7 +15,7 @@ const { sha256 } = require('../src/model/copper-vale-catalog-reconciliation');
 
 test('Sol includes initialized markets and authored NPC owner and bust records', async () => {
   const sol = await buildSol();
-  assert.equal(sol.bodies.length, 5135);
+  assert.equal(sol.bodies.length, 5147);
   assert.equal(sol.markets.length, 14);
   for (const market of sol.markets) {
     assert.equal(market.inventory.length, MARKET_CATALOG.length);

@@ -8,8 +8,10 @@ const { buildSol, buildCatalogs } = require('../scripts/lib/seed-package-compone
 const { buildSeedNavigationEvidence } = require('../src/db/service/seed-navigation-evidence');
 const { prepareSeedPackage } = require('../src/db/service/seed-package-manifest');
 const { validateSeedComponents } = require('../src/db/service/seed-components-validation');
+const { classifySeedPlanet } = require('../src/model/planet-physical-family');
 const {
   createSeedMongoRepository, MARKER_KEY, mongoPaths, validateRelationships, validatePlacement, deriveSystem,
+  changedPlanetCheckpointKeys, assertNoConflictingPlanetCheckpoints,
 } = require('../src/db/service/seed-mongo-repository');
 
 function copy(value) {
@@ -175,6 +177,81 @@ async function apply(repository, data, seed, marker) {
   });
   return models;
 }
+
+test('changed planet classifications fail closed for affected historical checkpoints', () => {
+  const body = (systemId, planetType, fieldSources = []) => ({
+    bodyType: 'planet', planetType, spatial: { solarSystemId: systemId },
+    universeMetadata: { provenance: { fieldSources } },
+  });
+  const changed = (systemId) => ({
+    previous: body(systemId, null),
+    record: body(systemId, 'rocky', [{ field: 'planetType' }]),
+  });
+  const keys = changedPlanetCheckpointKeys([
+    changed('bulk-system'), changed('exo-gj-9066'), changed('sol'),
+    { previous: body('unchanged', 'rocky'), record: body('unchanged', 'rocky') },
+    { previous: body('provenance-only', 'rocky'),
+      record: body('provenance-only', 'rocky', [{ field: 'planetType' }]) },
+    { previous: body('classification-only', null), record: body('classification-only', 'rocky') },
+    { previous: null, record: body('new-planet', 'rocky') },
+  ]);
+  assert.deepEqual([...keys], [
+    'non-sol-bulk-seed:bulk-system', 'copper-vale-seed-lifecycle:exo-gj-9066',
+    'non-sol-bulk-seed:provenance-only', 'non-sol-bulk-seed:classification-only',
+    'non-sol-bulk-seed:new-planet',
+  ]);
+  assert.throws(() => assertNoConflictingPlanetCheckpoints(keys, [
+    { key: 'non-sol-bulk-seed:bulk-system', value: { status: 'complete' } },
+  ]), /blocked by historical checkpoint/);
+  assert.throws(() => assertNoConflictingPlanetCheckpoints(keys, [
+    { key: 'copper-vale-seed-lifecycle:exo-gj-9066', value: { status: 'complete' } },
+  ]), /blocked by historical checkpoint/);
+  assert.doesNotThrow(() => assertNoConflictingPlanetCheckpoints(keys, [
+    { key: 'non-sol-bulk-seed:other', value: { status: 'complete' } },
+    { key: 'copper-vale-seed-lifecycle:exo-gj-9066', value: { status: 'rolled-back' } },
+  ]));
+});
+
+test('planet upgrade preserves gameplay and blocks historical checkpoints before writes', async () => {
+  const { data, seed, models, log, create } = await fixture();
+  const extra = copy(data.sol.bodies.find((body) => body.id === 'sol-earth'));
+  extra.id = 'bulk-planet';
+  extra.catalogId = 'bulk-planet';
+  extra.spatial.solarSystemId = 'bulk-system';
+  extra.parentBodyId = null;
+  extra.orbitalElements = null;
+  delete extra.catalogIdentity;
+  delete extra.universeMetadata;
+  data.delivery.bodyIds.add(extra.id);
+  const system = copy(data.solarSystems[0]);
+  system.id = 'bulk-system';
+  system.primaryStar = null;
+  data.solarSystems.push(system);
+
+  const first = create({ readDeliveryBodies: async () => [extra] });
+  await first.getSuccessfulMarker();
+  await first.assertNoLegacySeedData();
+  await apply(first, data, seed, null);
+  const stored = models.CelestialBody.rows.find((body) => body.id === extra.id);
+  stored.debrisSeed = 12345;
+  models.GameStateDocument.rows.push({
+    key: 'non-sol-bulk-seed:bulk-system', value: { status: 'complete' },
+  });
+  log.length = 0;
+  const second = create({ readDeliveryBodies: async () => [classifySeedPlanet(extra)] });
+  await second.getSuccessfulMarker();
+  await assert.rejects(second.preflight(data, {
+    ...seed, version: '1.0.1', manifestSha256: 'b'.repeat(64),
+  }), /blocked by historical checkpoint/);
+  assert.deepEqual(log, []);
+  models.GameStateDocument.rows.pop();
+  const retry = create({ readDeliveryBodies: async () => [classifySeedPlanet(extra)] });
+  const marker = await retry.getSuccessfulMarker();
+  await apply(retry, data, { ...seed, version: '1.0.1', manifestSha256: 'b'.repeat(64) }, marker);
+  assert.equal(stored.planetType, 'rocky');
+  assert.equal(stored.surfaceArchetype, extra.surfaceArchetype);
+  assert.equal(stored.debrisSeed, 12345);
+});
 
 test('market progress counts successful new records and stops before completion on failure', async () => {
   const { data, seed, models, create } = await fixture();

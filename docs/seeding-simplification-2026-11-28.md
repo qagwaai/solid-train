@@ -273,6 +273,11 @@ See the [celestial model](../src/db/models/celestial-model.js) and existing
 | `externalObjectDescriptor`                                                                             | Fill-missing           | **Owner decision:** fill missing descriptor values without replacing existing ones.                                                                                                                                                                                                                                                                                 |
 | `visualization`, `atmosphere`, `discovery`, `magnitudes`, `blackHoleProperties`, `rings`, `planetType` | Fill-missing           | **Owner decision:** fill missing source facts only; preserve existing values, including star colors. Do not replace populated objects wholesale.                                                                                                                                                                                                                    |
 
+For the later planet subtype update, the owner expanded the fill-missing
+`planetType` policy to permit explicitly labeled modeled classifications,
+while preserving populated values. A conflicting populated type and incoming
+type provenance fail closed. See the [subtype plan](subtype-provenance-2026-12-8.md).
+
 ### Markets
 
 See the [market model](../src/db/models/market-model.js) and
@@ -555,6 +560,33 @@ version-to-version delta, how to handle database drift and conflicts, and how
 to preserve safety when versions are skipped. Measure before choosing an
 optimization; no performance result or alternative design is approved yet.
 Complete packages allow skipping intermediate versions.
+
+### Session closeout: 2026-12-08, local Sol v1.0.2 refresh
+
+The owner deferred GitHub release packaging and chose a local-only Sol update.
+The current local active seed directory is
+`D:\at-template\artifacts\solid-train\seed`; earlier paths in this document
+describe historical environments. The staging directory is the sibling
+`seed-staging`.
+
+Complete package v1.0.2 was built from v1.0.1, validated offline, and copied
+atomically to the active directory with checksum verification. Only the Sol
+and MPC attribution components changed. Other components, Sol markets,
+existing Sol body identities and both preceding package files were preserved.
+The package adds 12 comets and updates 115 MPC records; JPL satellites are
+unchanged. The owner subsequently confirmed correct seeding of new comet
+`sol-comet-c-2026-b4-swan-ck26b040` after their startup trial. This targeted
+confirmation does not establish database-wide preservation or independently
+verify the successful package marker.
+
+See [Sol package details and exact validation evidence](./sol-catalog-data.md#local-v102-refresh-2026-12-08)
+and the [reusable local refresh prompt](./sol-refresh-prompt-2026-12-08.md).
+The GitHub Sol workflow was disabled manually. Its unfinished package/release
+integration and version-reservation helper/tests were removed; the original
+snapshot-only workflow definition remains. The local offline package validator
+is retained. No release was published or version tag reserved. A
+public-safe complete input baseline remains future work; the current archive
+must not be published unchanged because it includes operational target data.
 
 ## 6. Out of scope
 

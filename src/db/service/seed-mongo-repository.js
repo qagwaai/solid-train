@@ -506,6 +506,33 @@ function deriveSystem(system, bodies, stars) {
   return set;
 }
 
+function changedPlanetCheckpointKeys(operations) {
+  const keys = new Set();
+  for (const { previous, record } of operations) {
+    if (record.bodyType !== 'planet' ||
+        (previous && isDeepStrictEqual(previous.planetType, record.planetType) &&
+         isDeepStrictEqual(previous.universeMetadata?.provenance, record.universeMetadata?.provenance))) {
+      continue;
+    }
+    const systemId = record.spatial.solarSystemId;
+    if (systemId === 'sol') continue;
+    keys.add(systemId === 'exo-gj-9066'
+      ? `copper-vale-seed-lifecycle:${systemId}`
+      : `non-sol-bulk-seed:${systemId}`);
+  }
+  return keys;
+}
+
+function assertNoConflictingPlanetCheckpoints(keys, states) {
+  for (const doc of states) {
+    if (keys.has(doc.key) &&
+        (doc.key !== 'copper-vale-seed-lifecycle:exo-gj-9066' ||
+         doc.value?.status !== 'rolled-back')) {
+      throw new Error(`Planet seed update blocked by historical checkpoint: ${doc.key}; owner review required`);
+    }
+  }
+}
+
 function createSeedMongoRepository(options = {}) {
   const models = options.models || require('../models');
   const { CelestialBody, Market, Star, SolarSystem, NpcBust, GameStateDocument } = models;
@@ -695,6 +722,10 @@ function createSeedMongoRepository(options = {}) {
         addOwned(parts, systemId, kind, id);
         advance();
       }
+    }
+    const checkpointKeys = changedPlanetCheckpointKeys(ops.bodies);
+    if (checkpointKeys.size) {
+      assertNoConflictingPlanetCheckpoints(checkpointKeys, await findAll(GameStateDocument));
     }
     const advanceMarkets = seedProgress(progress, 'Checking markets', marketSeeds.size);
     for (const [id, seedMarket] of marketSeeds) {
@@ -1067,4 +1098,5 @@ function createSeedMongoRepository(options = {}) {
 module.exports = {
   createSeedMongoRepository, MARKER_KEY, OWNERSHIP_SCHEMA, mongoPaths, effective,
   validateRelationships, validatePlacement, deriveSystem, readDeliveryBodies, partitionKey, MANUAL_ACTION,
+  changedPlanetCheckpointKeys, assertNoConflictingPlanetCheckpoints,
 };

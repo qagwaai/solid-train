@@ -128,6 +128,54 @@ test('fast manifest read hashes exact bytes; full verification returns all paylo
   }
 });
 
+test('v2 binds historical evidence and rejects mismatched report or P4 references', async (t) => {
+  const report = Buffer.from('historical density report');
+  const nested = await zip(t, fixture(), {
+    extra: [['artifacts/non-sol-market-density-v2/offline-report.json', report]],
+  });
+  const input = fixture();
+  const p4 = 'a'.repeat(64);
+  const replacements = {
+    nonSolDelivery: await fs.readFile(nested.file),
+    copperValeSeed: Buffer.from(JSON.stringify({ p4OutputSha256: p4 })),
+  };
+  for (const [key, bytes] of Object.entries(replacements)) {
+    input.files.find(([name]) => name === paths[key])[1] = bytes;
+    input.manifest.components[key] = { path: paths[key], bytes: bytes.length, sha256: hash(bytes) };
+  }
+  input.manifest.schemaVersion = 'stellar-seed-package-v2';
+  input.manifest.transformationEvidence = {
+    policy: 'planet-physical-family-v1',
+    baselinePackageVersion: '1.2.2',
+    baselineManifestSha256: 'b'.repeat(64),
+    baselinePackageSha256: 'c'.repeat(64),
+    historicalDensityReportSha256: hash(report),
+    historicalCopperValeP4Sha256: p4,
+    historicalEvidenceScope: 'baseline-only-not-transformed-validation',
+  };
+  const valid = await zip(t, input);
+  assert.equal((await prepareSeedPackage(valid.file, null)).status, 'apply');
+  for (const [key, message] of [
+    ['historicalDensityReportSha256', /density report evidence mismatch/],
+    ['historicalCopperValeP4Sha256', /Copper Vale P4 evidence mismatch/],
+  ]) {
+    const changed = structuredClone(input);
+    changed.manifest.transformationEvidence[key] = 'd'.repeat(64);
+    const invalid = await zip(t, changed);
+    await assert.rejects(prepareSeedPackage(invalid.file, null), message);
+  }
+  for (const [key, value] of [
+    ['historicalEvidenceScope', 'current-validation'],
+    ['baselinePackageVersion', '1.2.3'],
+    ['baselineManifestSha256', 'not-a-digest'],
+  ]) {
+    const changed = structuredClone(input);
+    changed.manifest.transformationEvidence[key] = value;
+    const invalid = await zip(t, changed);
+    await assert.rejects(openSeedPackage(invalid.file), /Invalid seed transformation evidence/);
+  }
+});
+
 test('fast phase does not hash payloads, and full verification fails before releasing any', async (t) => {
   const input = fixture();
   const last = input.files.length - 1;

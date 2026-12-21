@@ -4,7 +4,7 @@ const { createHash } = require('node:crypto');
 const path = require('node:path');
 const { TextDecoder } = require('node:util');
 const semver = require('semver');
-const { openSeedArchive } = require('./seed-archive');
+const { openSeedArchive, openSeedArchiveBuffer } = require('./seed-archive');
 const { compareSeedVersion } = require('./seed-version-state');
 
 // Keep in sync with COMPONENTS in scripts/prepare-seed-package.py.
@@ -28,6 +28,8 @@ const COMPONENTS = Object.freeze({
 const MAX_MANIFEST_BYTES = 1024 * 1024;
 const MAX_COMPONENT_BYTES = 256 * 1024 * 1024;
 const MAX_TOTAL_COMPONENT_BYTES = 512 * 1024 * 1024;
+const HISTORICAL_REPORT = 'artifacts/non-sol-market-density-v2/offline-report.json';
+const EVIDENCE_SCOPE = 'baseline-only-not-transformed-validation';
 
 function digest(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
@@ -69,8 +71,10 @@ function parseSeedJson(bytes) {
 }
 
 function validateManifest(manifest, filePath, entries) {
-  if (!exactKeys(manifest, ['schemaVersion', 'packageId', 'packageVersion', 'components']) ||
-      manifest.schemaVersion !== 'stellar-seed-package-v1' ||
+  const isV2 = manifest?.schemaVersion === 'stellar-seed-package-v2';
+  if (!exactKeys(manifest, ['schemaVersion', 'packageId', 'packageVersion', 'components',
+    ...(isV2 ? ['transformationEvidence'] : [])]) ||
+      (!isV2 && manifest.schemaVersion !== 'stellar-seed-package-v1') ||
       manifest.packageId !== 'stellar-universe') {
     throw new Error('Invalid seed package manifest');
   }
@@ -79,6 +83,25 @@ function validateManifest(manifest, filePath, entries) {
       version.trim() !== version || !semver.valid(version) ||
       path.basename(filePath) !== `seed-package-v${version}.zip`) {
     throw new Error('Invalid seed package version or filename mismatch');
+  }
+  if (isV2) {
+    const evidence = manifest.transformationEvidence;
+    if (!exactKeys(evidence, ['policy', 'baselinePackageVersion', 'baselineManifestSha256',
+      'baselinePackageSha256', 'historicalDensityReportSha256', 'historicalCopperValeP4Sha256',
+      'historicalEvidenceScope']) ||
+      evidence.policy !== 'planet-physical-family-v1' ||
+      typeof evidence.baselinePackageVersion !== 'string' ||
+      !/^[0-9]/.test(evidence.baselinePackageVersion) ||
+      evidence.baselinePackageVersion.trim() !== evidence.baselinePackageVersion ||
+      !semver.valid(evidence.baselinePackageVersion) ||
+      semver.gte(evidence.baselinePackageVersion, version) ||
+      !['baselineManifestSha256', 'baselinePackageSha256', 'historicalDensityReportSha256',
+        'historicalCopperValeP4Sha256'].every((key) =>
+        typeof evidence[key] === 'string' && /^[a-f0-9]{64}$/.test(evidence[key])) ||
+      evidence.historicalEvidenceScope !== EVIDENCE_SCOPE) {
+      throw new Error('Invalid seed transformation evidence');
+    }
+    Object.freeze(evidence);
   }
   if (!exactKeys(manifest.components, Object.keys(COMPONENTS))) {
     throw new Error('Invalid seed package components');
@@ -132,6 +155,22 @@ async function openSeedPackage(filePath) {
             throw new Error(`Seed component digest or size mismatch: ${key}`);
           }
           verified[key] = payload;
+        }
+        if (manifest.transformationEvidence) {
+          const evidence = manifest.transformationEvidence;
+          const copper = parseSeedJson(verified.copperValeSeed);
+          if (copper.p4OutputSha256 !== evidence.historicalCopperValeP4Sha256) {
+            throw new Error('Historical Copper Vale P4 evidence mismatch');
+          }
+          const delivery = await openSeedArchiveBuffer(verified.nonSolDelivery);
+          try {
+            const report = await delivery.read(HISTORICAL_REPORT, MAX_COMPONENT_BYTES);
+            if (digest(report) !== evidence.historicalDensityReportSha256) {
+              throw new Error('Historical density report evidence mismatch');
+            }
+          } finally {
+            delivery.close();
+          }
         }
         return verified;
       },

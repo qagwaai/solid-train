@@ -14,6 +14,7 @@ const {
   SURFACE_ARCHETYPE_VALUES,
 } = require('../src/model/celestial-body-upsert');
 const { validateCelestialBody } = require('../src/model/celestial-body-validation');
+const { classifySeedPlanet } = require('../src/model/planet-physical-family');
 const {
   buildSeededCelestialBodiesForSolarSystem,
   computeRelativePositionKm,
@@ -46,6 +47,21 @@ async function bodySchemas() {
       .schema.definitions.celestialBody,
   ];
 }
+
+test('unclassified reason is enforced in resolved request and both read schemas', async () => {
+  const validators = (await bodySchemas()).map((schema) =>
+    createSchemaValidator({ allErrors: true }).compile(schema)
+  );
+  const body = classifySeedPlanet(createCelestialBody({
+    bodyType: 'planet', surfaceArchetype: 'rocky',
+  }));
+  for (const validate of validators) assert.equal(validate(body), true);
+  const missingReason = structuredClone(body);
+  missingReason.universeMetadata.provenance.fieldSources[1].uncertainty = null;
+  for (const validate of validators) assert.equal(validate(missingReason), false);
+  delete missingReason.universeMetadata;
+  for (const validate of validators) assert.equal(validate(missingReason), false);
+});
 
 test('all 63 bodyType/archetype combinations agree across runtime, request and canonical reads', async (t) => {
   const validators = (await bodySchemas()).map((schema) =>
