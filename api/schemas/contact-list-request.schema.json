@@ -1,0 +1,80 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "contact-list-request",
+  "type": "object",
+  "required": [
+    "playerName",
+    "sessionKey",
+    "characterId",
+    "correlationId",
+    "requestIdentity"
+  ],
+  "additionalProperties": true,
+  "properties": {
+    "playerName": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Authenticated account name."
+    },
+    "sessionKey": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Current authenticated session."
+    },
+    "characterId": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "Owned character whose saved NPC relationships are requested. A current game join is not required."
+    },
+    "correlationId": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "Opaque nonblank client-generated request correlation value. UUID v4 is recommended but this contract does not require a UUID."
+    },
+    "requestIdentity": {
+      "type": "object",
+      "required": [
+        "operation",
+        "entityType",
+        "containerId"
+      ],
+      "properties": {
+        "operation": {
+          "type": "string",
+          "const": "contact-list"
+        },
+        "entityType": {
+          "type": "string",
+          "const": "contact"
+        },
+        "containerId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Must equal characterId."
+        }
+      },
+      "additionalProperties": true
+    },
+    "search": {
+      "type": "string",
+      "description": "Optional literal substring search over the effective displayed name of saved relationships only. Available entries use the current authoritative NPC name; unavailable entries use their durable last known name. Matching uses NFC Unicode normalization, trims and collapses whitespace, applies English-locale case conversion, preserves accents and scripts, does not transliterate or fold accents, and treats regex metacharacters literally. Empty and whitespace-only values apply no search filter."
+    },
+    "offset": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991,
+      "default": 0,
+      "description": "Zero-based offset after search filtering and deterministic name ordering."
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991,
+      "default": 100,
+      "description": "Page size. The effective limit is clamped to 500. Non-integers, nonpositive values, and unsafe integers fail."
+    }
+  }
+}

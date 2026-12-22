@@ -12,6 +12,7 @@ const {
   ShipRecord,
   SolarSystem,
   Star,
+  CharacterContact,
 } = require('./models');
 const playerCharacterService = require('./service/player-character-service');
 const itemWriteService = require('./service/item-write-service');
@@ -30,6 +31,7 @@ const catalogSyncService = require('./service/catalog-sync-service');
 const solarSystemService = require('./service/solar-system-service');
 const solarSystemSearch = require('../model/solar-system-search');
 const npcBustService = require('./service/npc-bust-service');
+const characterContactService = require('./service/character-contact-service');
 const { createLogger } = require('../logging/logger');
 
 /**
@@ -323,6 +325,37 @@ class DatabaseService {
     return playerCharacterService.getCharacters(this, Player, playerName);
   }
 
+  async upsertCharacterContact(characterId, npcId, lastKnownName, playerName) {
+    return characterContactService.upsertCharacterContact(
+      this,
+      CharacterContact,
+      GameStateDocument,
+      Player,
+      {
+        characterId,
+        npcId,
+        lastKnownName,
+      },
+      playerName
+    );
+  }
+
+  async listCharacterContacts(characterId) {
+    return characterContactService.listCharacterContacts(this, CharacterContact, characterId);
+  }
+
+  async deleteCharacterContacts(characterId) {
+    return characterContactService.deleteCharacterContacts(this, CharacterContact, characterId);
+  }
+
+  async updateNpcContactNames(npcId, name) {
+    return characterContactService.updateNpcContactNames(this, CharacterContact, npcId, name);
+  }
+
+  async isCharacterContactIndexReady() {
+    return characterContactService.isCharacterContactIndexReady(this, CharacterContact);
+  }
+
   /**
    * Delete a character from a player
    * @param {string} playerName
@@ -330,7 +363,48 @@ class DatabaseService {
    * @returns {Promise<Object|null>}
    */
   async deleteCharacter(playerName, characterId) {
-    return playerCharacterService.deleteCharacter(this, Player, playerName, characterId);
+    const normalizedCharacterId = this.toNonEmptyString(characterId);
+    if (!normalizedCharacterId) return null;
+    const playerNameQuery = this.buildPlayerNameQuery(playerName);
+    if (!playerNameQuery) return null;
+
+    const existing = await Player.findOne(playerNameQuery).lean();
+    if (
+      !existing ||
+      !Array.isArray(existing.characters) ||
+      !existing.characters.some((character) => character.id === normalizedCharacterId)
+    ) return null;
+
+    const removedCharacter = existing.characters.find(
+      (character) => character.id === normalizedCharacterId
+    );
+    const player = await playerCharacterService.deleteCharacter(
+      this,
+      Player,
+      playerName,
+      normalizedCharacterId
+    );
+    if (!player) return null;
+
+    try {
+      await characterContactService.deleteCharacterContacts(
+        this,
+        CharacterContact,
+        normalizedCharacterId
+      );
+      return player;
+    } catch (error) {
+      await playerCharacterService.addCharacter(
+        this,
+        Player,
+        playerName,
+        removedCharacter
+      );
+      this.log(
+        `[db-service] Contact cleanup failed after character delete; ownership restored: ${error.message}`
+      );
+      throw error;
+    }
   }
 
   /**
@@ -983,7 +1057,12 @@ class DatabaseService {
   }
 
   async upsertSeededNpcOwner(ownerRecord) {
-    return npcSeedStateService.upsertSeededNpcOwner(this, GameStateDocument, ownerRecord);
+    return npcSeedStateService.upsertSeededNpcOwner(
+      this,
+      GameStateDocument,
+      CharacterContact,
+      ownerRecord
+    );
   }
 
   async updateSeededNpcOwnerCredits(npcId, currentCredits, updatedAt) {
@@ -1005,6 +1084,7 @@ class DatabaseService {
       await Player.deleteMany({});
       await CelestialBody.deleteMany({});
       await Item.deleteMany({});
+      await CharacterContact.deleteMany({});
       if (mongoose.connection.readyState === 1) {
         await ShipRecord.deleteMany({});
       }

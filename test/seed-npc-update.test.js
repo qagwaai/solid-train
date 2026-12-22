@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const {
   prepareNpcOwnerSeedUpdate,
   prepareNpcBustSeedUpdate,
+  prepareNpcContactNameUpdate,
 } = require('../src/db/service/seed-npc-update');
 
 function owner() {
@@ -28,6 +29,8 @@ test('NPC owner updates leave current credits and seed timestamps untouched', ()
   seed.seededAt = 'later';
   assert.deepEqual(prepareNpcOwnerSeedUpdate(owner(), seed), {
     name: 'New name',
+    nameHistory: ['Old name', 'New name'],
+    nameRevision: 1,
     'credits.seeded': 60,
     'credits.variableRange.min': 20,
     'credits.variableRange.max': 80,

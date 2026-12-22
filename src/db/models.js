@@ -12,6 +12,7 @@ const { createJumpGateModelArtifacts } = require('./models/jump-gate-model');
 const { createStarModelArtifacts } = require('./models/star-model');
 const { createSolarSystemModelArtifacts } = require('./models/solar-system-model');
 const { createNpcBustModelArtifacts } = require('./models/npc-bust-model');
+const { createCharacterContactModelArtifacts } = require('./models/character-contact-model');
 
 const { shipKinematicsSchema, motionStateSchema, spatialStateSchema } =
   createSharedPrimitiveSchemas({ mongoose });
@@ -103,6 +104,8 @@ const { SolarSystem, solarSystemSchema } = createSolarSystemModelArtifacts({ mon
 const { NpcBust, npcBustSchema, npcBustDescriptorSchema } = createNpcBustModelArtifacts({
   mongoose,
 });
+const { CharacterContact, characterContactSchema } =
+  createCharacterContactModelArtifacts({ mongoose });
 
 module.exports = {
   CelestialBody,
@@ -119,6 +122,8 @@ module.exports = {
   NpcBust,
   npcBustSchema,
   npcBustDescriptorSchema,
+  CharacterContact,
+  characterContactSchema,
   SolarSystem,
   solarSystemSchema,
   Market,

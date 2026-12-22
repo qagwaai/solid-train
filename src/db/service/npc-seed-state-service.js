@@ -4,6 +4,7 @@ const {
   MARKET_OWNER_STATE_KEY,
   SOLAR_SYSTEM_NPC_SEED_STATE_KEY,
 } = require('../../model/solar-system-npc-seed');
+const { prepareNpcContactNameUpdate } = require('./seed-npc-update');
 
 function normalizeCredits(ctx, credits) {
   const current = credits?.current;
@@ -40,6 +41,15 @@ function normalizeOwnerRecord(ctx, ownerRecord) {
   const seededAt = ctx.toNonEmptyString(ownerRecord?.seededAt);
   const updatedAt = ctx.toNonEmptyString(ownerRecord?.updatedAt || ownerRecord?.seededAt);
   const credits = normalizeCredits(ctx, ownerRecord?.credits);
+  const nameRevision =
+    Number.isSafeInteger(ownerRecord?.nameRevision) && ownerRecord.nameRevision >= 0
+      ? ownerRecord.nameRevision
+      : 0;
+  const nameHistory = Array.isArray(ownerRecord?.nameHistory)
+    ? ownerRecord.nameHistory.filter(
+        (entry) => typeof entry === 'string' && entry.trim()
+      )
+    : [name];
 
   if (
     !npcId ||
@@ -65,6 +75,8 @@ function normalizeOwnerRecord(ctx, ownerRecord) {
     credits,
     seededAt,
     updatedAt,
+    nameRevision,
+    nameHistory,
   };
 }
 
@@ -167,13 +179,35 @@ async function getSeededNpcOwners(ctx, GameStateDocument, query = {}) {
     const normalizedSolarSystemId = ctx.toNonEmptyString(query?.solarSystemId).toLowerCase();
     const normalizedNpcId = ctx.toNonEmptyString(query?.npcId);
     const normalizedMarketId = ctx.toNonEmptyString(query?.marketId);
+    const npcIds = Array.isArray(query?.npcIds)
+      ? new Set(query.npcIds.map((id) => ctx.toNonEmptyString(id)).filter(Boolean))
+      : null;
 
     const state = await GameStateDocument.findOne({ key: MARKET_OWNER_STATE_KEY }).lean();
-    const owners = Array.isArray(state?.value?.owners)
-      ? state.value.owners
-          .map((entry) => normalizeOwnerRecord(ctx, entry))
-          .filter((entry) => Boolean(entry))
-      : [];
+    const rawOwners = Array.isArray(state?.value?.owners) ? state.value.owners : [];
+    const matchingRawOwners = rawOwners.filter((entry) => {
+      if (normalizedNpcId && ctx.toNonEmptyString(entry?.npcId) !== normalizedNpcId) return false;
+      if (npcIds && !npcIds.has(ctx.toNonEmptyString(entry?.npcId))) return false;
+      if (
+        normalizedSolarSystemId &&
+        ctx.toNonEmptyString(entry?.solarSystemId).toLowerCase() !== normalizedSolarSystemId
+      ) return false;
+      if (
+        normalizedMarketId &&
+        ctx.toNonEmptyString(entry?.marketId) !== normalizedMarketId
+      ) return false;
+      return true;
+    });
+
+    for (const entry of matchingRawOwners) {
+      if (!normalizeOwnerRecord(ctx, entry)) {
+        throw new Error(`NPC owner record is invalid or missing its authoritative name`);
+      }
+    }
+
+    const owners = matchingRawOwners
+      .map((entry) => normalizeOwnerRecord(ctx, entry))
+      .filter((entry) => Boolean(entry));
 
     return owners
       .filter((entry) => {
@@ -182,6 +216,9 @@ async function getSeededNpcOwners(ctx, GameStateDocument, query = {}) {
         }
 
         if (normalizedNpcId && entry.npcId !== normalizedNpcId) {
+          return false;
+        }
+        if (npcIds && !npcIds.has(entry.npcId)) {
           return false;
         }
 
@@ -198,13 +235,17 @@ async function getSeededNpcOwners(ctx, GameStateDocument, query = {}) {
   }
 }
 
-async function upsertSeededNpcOwner(ctx, GameStateDocument, ownerRecord) {
+async function upsertSeededNpcOwner(
+  ctx,
+  GameStateDocument,
+  CharacterContact,
+  ownerRecord
+) {
   try {
     const normalizedOwnerRecord = normalizeOwnerRecord(ctx, ownerRecord);
     if (!normalizedOwnerRecord) {
       return null;
     }
-
     const state = await GameStateDocument.findOne({ key: MARKET_OWNER_STATE_KEY });
     const owners = Array.isArray(state?.value?.owners)
       ? state.value.owners
@@ -213,8 +254,37 @@ async function upsertSeededNpcOwner(ctx, GameStateDocument, ownerRecord) {
       : [];
 
     const filtered = owners.filter((entry) => entry.npcId !== normalizedOwnerRecord.npcId);
+    const previous = owners.find((entry) => entry.npcId === normalizedOwnerRecord.npcId);
+    if (previous && previous.name !== normalizedOwnerRecord.name) {
+      const history = Array.isArray(previous.nameHistory) ? [...previous.nameHistory] : [];
+      if (!history.includes(previous.name)) history.push(previous.name);
+      if (!history.includes(normalizedOwnerRecord.name)) history.push(normalizedOwnerRecord.name);
+      normalizedOwnerRecord.nameHistory = history;
+      normalizedOwnerRecord.nameRevision = (previous.nameRevision || 0) + 1;
+    } else if (!normalizedOwnerRecord.nameHistory) {
+      normalizedOwnerRecord.nameHistory = [normalizedOwnerRecord.name];
+      normalizedOwnerRecord.nameRevision = normalizedOwnerRecord.nameRevision || 0;
+    }
     filtered.push(normalizedOwnerRecord);
 
+    if (CharacterContact) {
+      const nameUpdate = prepareNpcContactNameUpdate(
+        normalizedOwnerRecord.npcId,
+        normalizedOwnerRecord.name
+      );
+      await CharacterContact.updateMany(
+        { npcId: normalizedOwnerRecord.npcId },
+        {
+          $set: {
+            lastKnownName: nameUpdate.lastKnownName,
+            nameNormalized: nameUpdate.nameNormalized,
+            nameSortKey: nameUpdate.nameSortKey,
+            updatedAt: new Date(),
+          },
+        },
+        { runValidators: true }
+      );
+    }
     await GameStateDocument.findOneAndUpdate(
       { key: MARKET_OWNER_STATE_KEY },
       {
@@ -228,7 +298,6 @@ async function upsertSeededNpcOwner(ctx, GameStateDocument, ownerRecord) {
         setDefaultsOnInsert: true,
       }
     );
-
     return normalizedOwnerRecord;
   } catch (error) {
     ctx.log(`[db-service] Error upserting seeded NPC owner: ${error.message}`);

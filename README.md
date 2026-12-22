@@ -79,6 +79,25 @@ environment values take precedence, including empty strings. A missing `.env`
 file is allowed; `PORT` defaults to `3000` when unset. The dotenv 18 fast parser
 is opt-in and is not enabled by the server.
 
+### Contacts index
+
+Contacts requires a unique, visible, non-sparse, non-partial index on
+`charactercontacts` with keys `{ characterId: 1, npcId: 1 }`. Auto-indexing
+is disabled; without this index the Contacts list returns an internal error.
+Before provisioning it, inspect existing records for duplicate character/NPC
+pairs and resolve any duplicates with approval. Then create the index:
+
+```javascript
+db.charactercontacts.createIndex(
+  { characterId: 1, npcId: 1 },
+  { name: 'characterContact_unique_characterNpc', unique: true }
+);
+```
+
+Verify the index metadata after creation. The current handler searches and
+sorts each character's relationships in memory; the model's other declared
+indexes are not required for that behavior.
+
 ## Development seed packages
 
 Startup requires MongoDB and a complete versioned package. It selects the

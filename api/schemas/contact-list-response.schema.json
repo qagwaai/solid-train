@@ -1,0 +1,187 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "contact-list-response",
+  "type": "object",
+  "required": [
+    "success",
+    "message",
+    "playerName",
+    "contacts",
+    "relationshipCount",
+    "total",
+    "offset",
+    "limit",
+    "hasMore",
+    "correlationId",
+    "requestIdentity"
+  ],
+  "properties": {
+    "success": {
+      "type": "boolean"
+    },
+    "message": {
+      "type": "string"
+    },
+    "playerName": {
+      "type": "string"
+    },
+    "characterId": {
+      "type": "string",
+      "description": "Success: owned character ID. Failure: empty string or the malformed/invalid request value may be echoed; missing is allowed for malformed requests."
+    },
+    "correlationId": {
+      "description": "Exact request correlationId on success and failure. Success requires a valid nonblank string. null or other values may echo malformed failure requests."
+    },
+    "requestIdentity": {
+      "description": "Exact requestIdentity, including extra properties, on success and failure. Success requires the contact-list shape below; null or malformed values may echo malformed failure requests."
+    },
+    "contacts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/contact"
+      },
+      "description": "The filtered page. The list is never fabricated on failure."
+    },
+    "relationshipCount": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Number of saved relationships before search and paging. 0 on failure."
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Number of saved relationships matching search before paging. 0 on failure."
+    },
+    "offset": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991,
+      "description": "Effective requested offset."
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 500,
+      "description": "Effective page size after defaulting and clamping."
+    },
+    "hasMore": {
+      "type": "boolean",
+      "description": "True when offset + limit < total."
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "invalid-session",
+        "character-not-found",
+        "invalid-request",
+        "internal-error"
+      ]
+    }
+  },
+  "definitions": {
+    "contact": {
+      "type": "object",
+      "required": [
+        "npcId",
+        "name",
+        "status"
+      ],
+      "properties": {
+        "npcId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Stable NPC identity. It remains stable even when the display name changes or the NPC record becomes unavailable."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Current authoritative, nonblank NPC name when available; otherwise the durable last known, nonblank relationship name. It is not a placeholder synthesized from npcId or a market/ship label."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "available",
+            "unavailable"
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "success": {
+            "const": true
+          }
+        },
+        "required": [
+          "success"
+        ]
+      },
+      "then": {
+        "required": ["characterId"],
+        "properties": {
+          "characterId": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "correlationId": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "requestIdentity": {
+            "type": "object",
+            "required": ["operation", "entityType", "containerId"],
+            "properties": {
+              "operation": {
+                "type": "string",
+                "const": "contact-list"
+              },
+              "entityType": {
+                "type": "string",
+                "const": "contact"
+              },
+              "containerId": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "\\S"
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "not": {
+          "required": [
+            "reason"
+          ]
+        }
+      },
+      "else": {
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "contacts": {
+            "type": "array",
+            "maxItems": 0
+          },
+          "relationshipCount": {
+            "const": 0
+          },
+          "total": {
+            "const": 0
+          },
+          "hasMore": {
+            "const": false
+          }
+        }
+      }
+    }
+  ]
+}

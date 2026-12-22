@@ -67,6 +67,7 @@ const {
 } = require('./handlers/market-inventory-list-message-handler');
 const { MarketLedgerListMessageHandler } = require('./handlers/market-ledger-list-message-handler');
 const { CreditLedgerListMessageHandler } = require('./handlers/credit-ledger-list-message-handler');
+const { ContactListMessageHandler } = require('./handlers/contact-list-message-handler');
 const { MarketBuyMessageHandler } = require('./handlers/market-buy-message-handler');
 const { MarketSellMessageHandler } = require('./handlers/market-sell-message-handler');
 const {
@@ -194,6 +195,7 @@ function createServer(options = {}) {
   );
   const marketLedgerListMessageHandler = new MarketLedgerListMessageHandler(messageHandlerContext);
   const creditLedgerListMessageHandler = new CreditLedgerListMessageHandler(messageHandlerContext);
+  const contactListMessageHandler = new ContactListMessageHandler(messageHandlerContext);
   const marketBuyMessageHandler = new MarketBuyMessageHandler(messageHandlerContext);
   const marketSellMessageHandler = new MarketSellMessageHandler(messageHandlerContext);
   const marketListingCreateMessageHandler = new MarketListingCreateMessageHandler(
@@ -336,6 +338,7 @@ function createServer(options = {}) {
         marketInventoryListMessageHandler,
         marketLedgerListMessageHandler,
         creditLedgerListMessageHandler,
+        contactListMessageHandler,
         marketBuyMessageHandler,
         marketSellMessageHandler,
         marketListingCreateMessageHandler,

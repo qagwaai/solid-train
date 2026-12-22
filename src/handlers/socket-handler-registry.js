@@ -42,6 +42,11 @@ const {
   CREDIT_LEDGER_LIST_RESPONSE_EVENT,
   creditLedgerFailure,
 } = require('../model/credit-ledger-list');
+const {
+  CONTACT_LIST_REQUEST_EVENT,
+  CONTACT_LIST_RESPONSE_EVENT,
+  contactListFailure,
+} = require('../model/contact-list');
 const { MARKET_BUY_REQUEST_EVENT } = require('../model/market-buy');
 const { MARKET_SELL_REQUEST_EVENT } = require('../model/market-sell');
 const { MARKET_LISTING_CREATE_REQUEST_EVENT } = require('../model/market-listing-create');
@@ -116,6 +121,7 @@ const RESPONSE_CHANNEL_BY_OPERATION = Object.freeze({
   'market-inventory-list': 'market-inventory-list-response',
   'market-ledger-list': 'market-ledger-list-response',
   'credit-ledger-list': CREDIT_LEDGER_LIST_RESPONSE_EVENT,
+  'contact-list': CONTACT_LIST_RESPONSE_EVENT,
   'market-buy': 'market-buy-response',
   'market-sell': 'market-sell-response',
   'market-listing-create': 'market-listing-create-response',
@@ -498,6 +504,15 @@ const SOCKET_HANDLER_REGISTRY = [
     handlerOwnsCorrelation: true,
     failureResponseEvent: CREDIT_LEDGER_LIST_RESPONSE_EVENT,
     failureResponse: creditLedgerFailure,
+  },
+  {
+    event: CONTACT_LIST_REQUEST_EVENT,
+    handlerKey: 'contactListMessageHandler',
+    errorLabel: 'Contact list',
+    canonicalOperation: 'contact-list',
+    handlerOwnsCorrelation: true,
+    failureResponseEvent: CONTACT_LIST_RESPONSE_EVENT,
+    failureResponse: contactListFailure,
   },
   {
     event: MARKET_LEDGER_LIST_REQUEST_EVENT,

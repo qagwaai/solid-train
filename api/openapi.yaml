@@ -146,6 +146,7 @@ tags:
   - name: Items
   - name: Auth
   - name: Character
+  - name: Contact
   - name: Ship
   - name: Mission
   - name: Celestial
@@ -366,6 +367,8 @@ paths:
     $ref: './openapi/character/openapi.yaml#/paths/~1socket~1character-edit'
   /socket/character-list:
     $ref: './openapi/character/openapi.yaml#/paths/~1socket~1character-list'
+  /socket/contact-list:
+    $ref: './openapi/contact/openapi.yaml#/paths/~1socket~1contact-list'
   /socket/ship-list:
     $ref: './openapi/ship/openapi.yaml#/paths/~1socket~1ship-list'
   /socket/ship-upsert:
@@ -532,6 +535,10 @@ components:
       $ref: './openapi/character/openapi.yaml#/components/schemas/CharacterListRequest'
     CharacterListResponse:
       $ref: './openapi/character/openapi.yaml#/components/schemas/CharacterListResponse'
+    ContactListRequest:
+      $ref: './openapi/contact/openapi.yaml#/components/schemas/ContactListRequest'
+    ContactListResponse:
+      $ref: './openapi/contact/openapi.yaml#/components/schemas/ContactListResponse'
     ContextDistanceRequest:
       $ref: './openapi/context/openapi.yaml#/components/schemas/ContextDistanceRequest'
     ContextDistanceResponse:

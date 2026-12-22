@@ -183,6 +183,15 @@ async function deleteCharacter(ctx, Player, playerName, characterId) {
       return null;
     }
 
+    const existing = await Player.findOne(playerNameQuery).lean();
+    if (
+      !existing ||
+      !Array.isArray(existing.characters) ||
+      !existing.characters.some((character) => character.id === characterId)
+    ) {
+      return null;
+    }
+
     const player = await Player.findOneAndUpdate(
       playerNameQuery,
       {

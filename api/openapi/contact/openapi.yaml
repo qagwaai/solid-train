@@ -1,0 +1,312 @@
+openapi: 3.1.0
+info:
+  title: Stellar API - Contact
+  version: 4.0.0
+servers:
+  - url: http://localhost:3000
+tags:
+  - name: Contact
+paths:
+  /socket/contact-list:
+    post:
+      summary: List one owned character's saved NPC contacts
+      x-socket-request-event: contact-list-request
+      x-socket-response-event: contact-list-response
+      description: |
+        Virtual POST describing Socket.IO, not an HTTP POST endpoint.
+        Emit `contact-list-request`; receive `contact-list-response`.
+
+        Proven existing behavior reused by this operation:
+        - A valid Socket.IO session is required.
+        - Character ownership is the authorization boundary. The character does
+          not need to be currently joined to a game.
+        - `correlationId` and `requestIdentity` identify a request/response pair.
+        - Existing list operations use offset paging, return `total`, `offset`,
+          `limit`, and `hasMore`, and distinguish successful no-match lists from
+          failures.
+
+        New Contacts M1 behavior:
+        - `characterId` selects exactly one owned character; M1 UI supplies the
+          active character and no account-level or ship-level contact list.
+        - Only relationships saved for that character are returned. This operation
+          does not infer contacts from NPC market ownership, ships, nearby encounters,
+          scans, or the global NPC population.
+        - Search and paging operate over the character's complete saved relationship
+          set, not only the returned page.
+        - `relationshipCount` is the complete relationship count before search.
+          `total` is the number of relationships matching `search` before paging.
+          `relationshipCount: 0` means no contacts. `relationshipCount > 0` and
+          `total: 0` means the character has contacts but none match the search.
+          Both counts include unavailable relationships. `relationshipCount` is
+          independent of search and paging; `total` is search-filtered and
+          independent of paging.
+          On success, `relationshipCount >= total`, and `hasMore` is exactly
+          `offset + limit < total`. An offset at or beyond `total` is a successful
+          empty page with `hasMore: false` and unchanged counts.
+        - `offset` defaults to 0 and `limit` defaults to 100. Limits above 500 are
+          clamped to 500. Invalid paging values are typed failures.
+        - Search is a literal substring search over the effective displayed name.
+          It uses NFC Unicode normalization, trims and collapses whitespace,
+          applies `toLocaleLowerCase('en-US')` for case conversion, preserves
+          accents and scripts, does not transliterate or fold accents, and treats
+          regex metacharacters literally. Empty and whitespace-only search values
+          apply no filter. This search operation is intentionally separate from
+          the accent-insensitive sorting comparator.
+        - Results are alphabetical by effective display name, case/accent-insensitive
+          and numeric-aware, with stable `npcId` ordinal tie-breaking.
+          The sort comparator is the existing star-system name comparator:
+          `new Intl.Collator('en', { sensitivity: 'base', numeric: true })`.
+          `sensitivity: 'base'` makes sorting accent-insensitive, unlike search,
+          and numeric-aware collation makes natural numeric name ordering. Compare
+          effective display names first, then compare `npcId` as an ordinal string
+          (`left < right ? -1 : left > right ? 1 : 0`) for the deterministic
+          duplicate-name tie-break. IDs are not locale-collated.
+          Available entries use the current authoritative NPC name; unavailable
+          entries use the relationship's retained last known name.
+          The sort key is derived from the effective name for both statuses:
+          case/accent-insensitive and numeric-aware name order, then the stable
+          `npcId` using ordinal string comparison. Unavailable entries are not
+          segregated or placed at a separate end of the list.
+        - Offset paging is intentionally normal paging, not a snapshot/cursor
+          protocol. Introductions, removals, renames, or unavailable-state changes
+          can shift later pages. Callers should use stable `npcId` values to
+          de-duplicate and manual refresh to replace stale results.
+        - Each request, including every search, page, character switch, reopen,
+          retry, and manual refresh, uses a fresh unique `correlationId`. Nova
+          must filter by both `correlationId` and character/request identity and
+          must not let a late response populate another character or stale view.
+
+        Unavailable semantics:
+        - A relationship remains saved when its NPC record is missing.
+        - `status: unavailable` retains `npcId` and `name` set to the last known name.
+        - `status: available` uses the current authoritative NPC name.
+        - The relationship's last known name is required for an unavailable entry.
+          A relationship with neither a resolvable nonblank authoritative name nor
+          a retained nonblank last known name is a data-integrity failure and must
+          return `internal-error`; it must not synthesize a name from `npcId`,
+          market ownership, location, ship identity, or an arbitrary placeholder.
+          Likewise, a resolved NPC record with a blank or invalid name is not
+          silently displayed as available. The server must fail closed as
+          `internal-error` unless the owner approves a separate product fallback.
+        - Definitive missing NPC record versus transient lookup failure are distinct.
+          Only definitive absence of the NPC record may yield `unavailable`.
+          A timeout, database lookup failure, NPC catalog inconsistency, or other
+          transient/indeterminate lookup error must yield `internal-error`.
+          Such errors must not be reported as unavailable or as an empty list.
+        - `missing NPC record` never means no relationship and never converts a
+          successful relationship list into a failure.
+        - The relationship's last known name is a durable snapshot, not read-cache
+          state. The authoritative NPC name source must be queried and projected on
+          reads, with persistence updated when a rename becomes available.
+        - A rename removed before the player sees it must still appear under the
+          latest authoritative name: persistence must maintain authoritative
+          rename-before-removal history or a durable name projection. Caching only
+          while servicing Contacts reads is insufficient.
+        - Unavailable entries participate in search and ordering using their durable
+          last known name. They sort with available entries, not in a separate
+          unavailable section.
+
+        Authorization and identity:
+        - Any character owned by `playerName` may be requested; game join state is
+          irrelevant to authorization.
+        - Unknown character IDs and IDs owned by another player are intentionally
+          indistinguishable and return `character-not-found`.
+        - Session validation precedes request validation. Invalid sessions return
+          `invalid-session`.
+        - `requestIdentity` must use `operation: contact-list`,
+          `entityType: contact`, and `containerId: characterId`.
+          Extra identity properties are permitted and echoed exactly.
+          Success responses require a nonblank `characterId`. Failure responses
+          preserve existing ledger-style nonfabricated echoes: `characterId`
+          may be an empty string or the malformed supplied value, and may be
+          omitted when it was absent from the malformed request. Failure
+          envelopes must never fabricate an owned character or successful scope.
+          JSON Schema validates these identity fields and a nonblank character
+          container, but character/container equality with the sibling
+          `characterId` field is a runtime semantic requirement. It must be
+          rejected with `invalid-request`, not inferred or silently normalized.
+        - `correlationId` and `requestIdentity` are echoed exactly on success and
+          failure so Nova can reject stale responses, including A -> B -> A switches.
+
+        Errors:
+        - Failures return `contacts: []`, `relationshipCount: 0`, `total: 0`,
+          `offset: 0` or a valid effective offset, `limit: 100` or a valid effective
+          limit, and `hasMore: false`, plus `reason`.
+        - Reasons are `invalid-session`, `character-not-found`, `invalid-request`,
+          or `internal-error`. Failure totals are not evidence that the character
+          has no contacts.
+      operationId: socketContactList
+      tags:
+        - Contact
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ContactListRequest'
+            examples:
+              populated:
+                summary: Search and page an active owned character's contacts
+                value:
+                  playerName: PilotOne
+                  sessionKey: session-123
+                  characterId: character-1
+                  correlationId: 05bf6f98-a26f-4ccb-aa53-ef81259e8303
+                  requestIdentity:
+                    operation: contact-list
+                    entityType: contact
+                    containerId: character-1
+                  search: ""
+                  offset: 0
+                  limit: 100
+      responses:
+        '200':
+          description: contact-list-response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ContactListResponse'
+              examples:
+                populated:
+                  summary: Available and unavailable saved relationships
+                  value:
+                    success: true
+                    message: Contact list retrieved successfully
+                    playerName: PilotOne
+                    characterId: character-1
+                    correlationId: 05bf6f98-a26f-4ccb-aa53-ef81259e8303
+                    requestIdentity:
+                      operation: contact-list
+                      entityType: contact
+                      containerId: character-1
+                    contacts:
+                      - npcId: npc-elias-fujimoto
+                        name: Elias Fujimoto
+                        status: available
+                      - npcId: npc-sal-rosenwood
+                        name: Sal Rosenwood
+                        status: unavailable
+                    relationshipCount: 2
+                    total: 2
+                    offset: 0
+                    limit: 100
+                    hasMore: false
+                empty:
+                  summary: Character owns no saved relationships
+                  value:
+                    success: true
+                    message: No saved contacts found
+                    playerName: PilotOne
+                    characterId: character-2
+                    correlationId: 74a9e2ce-60ad-4f0d-944d-9b11ca4a0ca8
+                    requestIdentity:
+                      operation: contact-list
+                      entityType: contact
+                      containerId: character-2
+                    contacts: []
+                    relationshipCount: 0
+                    total: 0
+                    offset: 0
+                    limit: 100
+                    hasMore: false
+                noSearchMatches:
+                  summary: Successful search with no matching saved contact
+                  value:
+                    success: true
+                    message: No contacts matched the search
+                    playerName: PilotOne
+                    characterId: character-1
+                    correlationId: 7e01ea61-f3f4-47eb-a305-d7a1b34b4f20
+                    requestIdentity:
+                      operation: contact-list
+                      entityType: contact
+                      containerId: character-1
+                    search: Jax
+                    contacts: []
+                    relationshipCount: 2
+                    total: 0
+                    offset: 0
+                    limit: 100
+                    hasMore: false
+                unknownCharacter:
+                  summary: Unknown and unowned character IDs are indistinguishable
+                  value:
+                    success: false
+                    message: Character was not found or is not owned by this player
+                    reason: character-not-found
+                    playerName: PilotOne
+                    characterId: character-other
+                    correlationId: 95bd6b22-cb12-4f43-bd82-ae0e8d2be00e
+                    requestIdentity:
+                      operation: contact-list
+                      entityType: contact
+                      containerId: character-other
+                    contacts: []
+                    relationshipCount: 0
+                    total: 0
+                    offset: 0
+                    limit: 100
+                    hasMore: false
+                invalidSession:
+                  summary: Invalid session is a typed failure
+                  value:
+                    success: false
+                    message: Invalid session
+                    reason: invalid-session
+                    playerName: PilotOne
+                    characterId: character-1
+                    correlationId: 05bf6f98-a26f-4ccb-aa53-ef81259e8303
+                    requestIdentity:
+                      operation: contact-list
+                      entityType: contact
+                      containerId: character-1
+                    contacts: []
+                    relationshipCount: 0
+                    total: 0
+                    offset: 0
+                    limit: 100
+                    hasMore: false
+                invalidRequest:
+                  summary: Invalid paging is a typed failure
+                  value:
+                    success: false
+                    message: offset must be a non-negative integer
+                    reason: invalid-request
+                    playerName: PilotOne
+                    characterId: character-1
+                    correlationId: 11f2b63a-cbec-4db1-b4a2-7306ce27a2b1
+                    requestIdentity:
+                      operation: contact-list
+                      entityType: contact
+                      containerId: character-1
+                    contacts: []
+                    relationshipCount: 0
+                    total: 0
+                    offset: 0
+                    limit: 100
+                    hasMore: false
+                internalError:
+                  summary: Indeterminate NPC lookup or invalid name is an explicit internal failure
+                  value:
+                    success: false
+                    message: Contact list is unavailable
+                    reason: internal-error
+                    playerName: PilotOne
+                    characterId: character-1
+                    correlationId: 480b8f5a-7d95-4e77-a5e2-a9b764ffb3bf
+                    requestIdentity:
+                      operation: contact-list
+                      entityType: contact
+                      containerId: character-1
+                    contacts: []
+                    relationshipCount: 0
+                    total: 0
+                    offset: 0
+                    limit: 100
+                    hasMore: false
+components:
+  schemas:
+    ContactListRequest:
+      $ref: '../../schemas/contact-list-request.schema.json'
+    ContactListResponse:
+      $ref: '../../schemas/contact-list-response.schema.json'

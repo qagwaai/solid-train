@@ -8,7 +8,11 @@ const { parseSeedJson } = require('./seed-package-manifest');
 const { prepareCelestialSeedUpdate } = require('./seed-celestial-update');
 const { prepareMarketSeedUpdate } = require('./seed-market-update');
 const { prepareStarSeedUpdate, prepareSystemSeedUpdate } = require('./seed-catalog-update');
-const { prepareNpcOwnerSeedUpdate, prepareNpcBustSeedUpdate } = require('./seed-npc-update');
+const {
+  prepareNpcOwnerSeedUpdate,
+  prepareNpcBustSeedUpdate,
+  prepareNpcContactNameUpdate,
+} = require('./seed-npc-update');
 const { validateMarketGeometry } = require('./seed-delivery-validation');
 const { validateSeedDocument } = require('./seed-schema-validation');
 const { assertCatalogIdentityAssignments } = require('../../model/catalog-identity');
@@ -968,8 +972,35 @@ function createSeedMongoRepository(options = {}) {
           const paths = mongoPaths(op.previous, op.fields);
           const fields = Object.fromEntries(Object.entries(paths.set)
             .map(([key, value]) => [`value.owners.$[owner].${key}`, value]));
-          await update(GameStateDocument, { key: OWNER_KEY, 'value.owners.npcId': op.id },
-            { set: fields }, { arrayFilters: [{ 'owner.npcId': op.id }] });
+          if (Object.hasOwn(op.fields, 'name')) {
+            const nameUpdate = prepareNpcContactNameUpdate(op.id, op.record.name);
+            const now = timestamp();
+            await update(
+              GameStateDocument,
+              { key: OWNER_KEY, 'value.owners.npcId': op.id },
+              { set: fields },
+              { arrayFilters: [{ 'owner.npcId': op.id }] }
+            );
+            mayHaveWritten = true;
+            const snapshot = await schemaModels.CharacterContact.updateMany(
+              { npcId: op.id },
+              {
+                $set: {
+                  lastKnownName: nameUpdate.lastKnownName,
+                  nameNormalized: nameUpdate.nameNormalized,
+                  nameSortKey: nameUpdate.nameSortKey,
+                  updatedAt: now,
+                },
+              },
+              { runValidators: true }
+            );
+            if (!snapshot?.acknowledged) {
+              throw new Error('NPC contact name propagation was not acknowledged');
+            }
+          } else {
+            await update(GameStateDocument, { key: OWNER_KEY, 'value.owners.npcId': op.id },
+              { set: fields }, { arrayFilters: [{ 'owner.npcId': op.id }] });
+          }
         }
         advance();
       }
