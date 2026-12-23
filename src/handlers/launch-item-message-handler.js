@@ -3,12 +3,6 @@
 const { LAUNCH_ITEM_RESPONSE_EVENT } = require('../model/launch-item');
 const { ITEM_STATE, ITEM_DAMAGE_STATUS, ITEM_CONTAINER_TYPE } = require('../model/canonical-items');
 const { isCanonicalRuntimeItemType } = require('../model/canonical-item-type-registry');
-const {
-  DEFAULT_STARTER_MISSION_ID,
-  MISSION_CATALOG_IDS,
-  MISSION_PREREQUISITES_BY_ID,
-  MISSION_UNLOCK_SOURCE_STATUSES,
-} = require('../model/mission');
 const { resolveCorrelationId, normalizeRequestIdentity } = require('./correlation-metadata');
 
 const EXPENDABLE_DART_DRONE_ITEM_TYPE = 'expendable-dart-drone';
@@ -157,74 +151,6 @@ class LaunchItemMessageHandler {
       hotkey: parsed.hotkey,
       itemId: parsed.itemId,
       itemType: parsed.itemType,
-    };
-  }
-
-  async applyStarterMissionProgressionAsync(parsed, now) {
-    const missionId = this.context.toNonEmptyString(parsed?.targetCelestialBody?.missionId);
-    if (missionId !== DEFAULT_STARTER_MISSION_ID) {
-      return null;
-    }
-
-    const missions = await this.context.getMissionsAsync(
-      parsed.player.playerName,
-      parsed.characterId
-    );
-    const missionsById = new Map(
-      (Array.isArray(missions) ? missions : []).map((mission) => [mission.missionId, mission])
-    );
-    const existingStarterMission = missionsById.get(DEFAULT_STARTER_MISSION_ID) || {};
-    const completedStarterMission = {
-      ...existingStarterMission,
-      missionId: DEFAULT_STARTER_MISSION_ID,
-      status: 'completed',
-      startedAt: this.context.toNonEmptyString(existingStarterMission.startedAt) || now,
-      completedAt: this.context.toNonEmptyString(existingStarterMission.completedAt) || now,
-      updatedAt: now,
-    };
-
-    await this.context.addOrUpdateMissionAsync(
-      parsed.player.playerName,
-      parsed.characterId,
-      completedStarterMission
-    );
-    missionsById.set(DEFAULT_STARTER_MISSION_ID, completedStarterMission);
-
-    const unlockedMissionIds = [];
-    for (const candidateMissionId of MISSION_CATALOG_IDS) {
-      if (missionsById.has(candidateMissionId)) {
-        continue;
-      }
-
-      const prerequisites = MISSION_PREREQUISITES_BY_ID[candidateMissionId] || [];
-      const allSatisfied = prerequisites.every((prerequisiteId) => {
-        const prerequisite = missionsById.get(prerequisiteId);
-        return prerequisite && MISSION_UNLOCK_SOURCE_STATUSES.has(prerequisite.status);
-      });
-
-      if (!allSatisfied) {
-        continue;
-      }
-
-      const unlockedMission = {
-        missionId: candidateMissionId,
-        status: 'available',
-        updatedAt: now,
-      };
-      await this.context.addOrUpdateMissionAsync(
-        parsed.player.playerName,
-        parsed.characterId,
-        unlockedMission
-      );
-      missionsById.set(candidateMissionId, unlockedMission);
-      unlockedMissionIds.push(candidateMissionId);
-    }
-
-    return {
-      missionId: completedStarterMission.missionId,
-      status: completedStarterMission.status,
-      completedAt: completedStarterMission.completedAt,
-      unlockedMissionIds,
     };
   }
 
@@ -681,8 +607,6 @@ class LaunchItemMessageHandler {
       }
     );
 
-    const missionProgression = await this.applyStarterMissionProgressionAsync(parsed, now);
-
     return {
       success: true,
       message: 'Launch successful: target destroyed and materials yielded',
@@ -696,7 +620,6 @@ class LaunchItemMessageHandler {
       itemId: parsed.itemId,
       itemType: parsed.itemType,
       launchedItem,
-      ...(missionProgression ? { missionProgression } : {}),
       resolution: {
         outcome: 'target-destroyed',
         targetDestroyed: true,

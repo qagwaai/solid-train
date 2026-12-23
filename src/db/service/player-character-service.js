@@ -1,8 +1,9 @@
 'use strict';
 
 const { preserveNavigationPlacements } = require('../../model/navigation-placement');
+const { FirstCallRequiredError } = require('../../model/character-delete');
 
-const { isCanonicalMissionStatus, MISSION_STATUS_VALUES } = require('../../model/mission');
+const { isCanonicalMissionStatus, MISSION_STATUS_VALUES, assignFirstCall } = require('../../model/mission');
 
 /**
  * Player/character persistence operations used by DatabaseService.
@@ -132,21 +133,28 @@ async function addCharacter(ctx, Player, playerName, characterData, trustedStart
       return null;
     }
 
-    const player = await Player.findOneAndUpdate(
-      playerNameQuery,
-      {
-        $push: {
-          characters: {
-            ...characterData,
-            ships: trustedStarter
-              ? characterData.ships
-              : preserveNavigationPlacements([], characterData.ships || []),
-          },
+    const write = {
+      $push: {
+        characters: {
+          ...characterData,
+          ships: trustedStarter
+            ? characterData.ships
+            : preserveNavigationPlacements([], characterData.ships || []),
         },
-        updatedAt: new Date(),
       },
-      { returnDocument: 'after' }
-    );
+      $inc: { __v: 1 },
+      updatedAt: new Date(),
+    };
+    if (trustedStarter) {
+      const { epochMs, positionKm } = characterData.ships[0].spatial;
+      const first = await Player.findOneAndUpdate(
+        { ...playerNameQuery, encounterOrigin: { $exists: false } },
+        { ...write, $set: { encounterOrigin: { id: characterData.id, epochMs, ...positionKm } } },
+        { returnDocument: 'after', runValidators: true }
+      );
+      if (first) return first.toObject();
+    }
+    const player = await Player.findOneAndUpdate(playerNameQuery, write, { returnDocument: 'after' });
     return player ? player.toObject() : null;
   } catch (error) {
     ctx.log(`[db-service] Error adding character: ${error.message}`);
@@ -193,14 +201,26 @@ async function deleteCharacter(ctx, Player, playerName, characterId) {
     }
 
     const player = await Player.findOneAndUpdate(
-      playerNameQuery,
+      {
+        ...playerNameQuery,
+        'characters.id': characterId,
+        $nor: [{ 'firstCall.assigneeCharacterId': characterId, 'firstCall.completed': false }],
+      },
       {
         $pull: { characters: { id: characterId } },
+        $inc: { __v: 1 },
         updatedAt: new Date(),
       },
       { returnDocument: 'after' }
     );
-    return player ? player.toObject() : null;
+    if (!player) {
+      const current = await Player.findOne(playerNameQuery, { firstCall: 1 }).lean();
+      if (current?.firstCall?.assigneeCharacterId === characterId && !current.firstCall.completed) {
+        throw new FirstCallRequiredError();
+      }
+      throw new Error('Character no longer exists');
+    }
+    return player.toObject();
   } catch (error) {
     ctx.log(`[db-service] Error deleting character: ${error.message}`);
     throw error;
@@ -404,6 +424,15 @@ async function addOrUpdateMission(ctx, Player, playerName, characterId, missionD
       player.markModified(`characters.${player.characters.indexOf(character)}.missions`);
     } else {
       character.missions.push(missionData);
+    }
+
+    if (missionData.missionId === 'first-target' && status === 'completed') {
+      assignFirstCall(player, character, missionData.updatedAt);
+      if (player.firstCall.completed && !character.missions.some((m) => m.missionId === 'm-01')) {
+        character.missions.push({ missionId: 'm-01', status: 'available', updatedAt: missionData.updatedAt });
+      }
+      // Make assignment and the completing character's mission rows one version-checked write.
+      player.increment();
     }
 
     player.updatedAt = new Date();

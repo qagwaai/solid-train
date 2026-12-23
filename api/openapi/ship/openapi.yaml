@@ -18,24 +18,28 @@ paths:
         - Every request must include `requestIdentity` with `operation`, `entityType`, and
           `containerId`.
 
-        Cold-boot starter ships are server-authoritative for damaged starter subsystems.
+        New Scavenger Pods (including purchases) include an intact tier 1
+        sensor-array (100 km) and intact transponder. A transponder sends only
+        its ship's identity; it is not needed to scan or place calls.
         For ships where `model` is `Scavenger Pod` and `damageProfile.origin` is
         `cold-boot-scripted`, the server includes these subsystem records as real
         `ShipItem` entries in `ships[].inventory` when missing from persistence:
         - `propulsion-manifold`
         - `sensor-array`
+        - `transponder`
         - `power-distribution-bus`
         - `ship-tractor-beam`
 
         Backfilled subsystem items are contained ship inventory with canonical item shape:
         - `state: contained`
-        - `damageStatus: damaged`
+        - `damageStatus: intact` for sensors and transponder; damaged otherwise
         - `container.containerType: ship`
         - `container.containerId: <ship id>`
         - `spatial: null`
         - `launchable: false`
 
         Item ids are deterministic per ship: `<shipId>-starter-<itemType>`.
+        Never repair existing damage or regenerate removed devices during a scan.
         Non-cold-boot ships are not injected.
 
         `ships[].spatial` uses the shared spatial-state schema. The list handler
@@ -118,12 +122,26 @@ paths:
                           - id: ship-1-starter-sensor-array
                             itemType: sensor-array
                             displayName: Sensor Array
+                            tier: 1
                             launchable: false
                             state: contained
-                            damageStatus: damaged
+                            damageStatus: intact
                             container:
                               containerType: ship
                               containerId: ship-1
+                            owningPlayerId: player-cold-boot
+                            owningCharacterId: character-1
+                            spatial: null
+                            createdAt: '2026-04-17T00:00:00.000Z'
+                            updatedAt: '2026-04-17T00:00:00.000Z'
+                          - id: ship-1-starter-transponder
+                            itemType: transponder
+                            displayName: Transponder
+                            tier: 1
+                            launchable: false
+                            state: contained
+                            damageStatus: intact
+                            container: { containerType: ship, containerId: ship-1 }
                             owningPlayerId: player-cold-boot
                             owningCharacterId: character-1
                             spatial: null
@@ -177,11 +195,6 @@ paths:
                               severity: major
                               summary: Offline
                               repairPriority: 1
-                            - code: sensor-array
-                              label: Sensor Array
-                              severity: major
-                              summary: Degraded
-                              repairPriority: 2
                             - code: power-distribution-bus
                               label: Power Distribution Bus
                               severity: major

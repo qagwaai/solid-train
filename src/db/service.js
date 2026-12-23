@@ -32,6 +32,7 @@ const solarSystemService = require('./service/solar-system-service');
 const solarSystemSearch = require('../model/solar-system-search');
 const npcBustService = require('./service/npc-bust-service');
 const characterContactService = require('./service/character-contact-service');
+const { createCommunicationStore } = require('./service/communications');
 const { createLogger } = require('../logging/logger');
 
 /**
@@ -53,6 +54,7 @@ const { createLogger } = require('../logging/logger');
  */
 class DatabaseService {
   constructor(options = {}) {
+    this.communications = createCommunicationStore(require('./models'));
     this.useInMemoryFallback = options.useInMemoryFallback || false;
     this.logger =
       options.logger ||
@@ -886,6 +888,24 @@ class DatabaseService {
    */
   async getCelestialBodyById(celestialBodyId) {
     return celestialQueryService.getCelestialBodyById(this, CelestialBody, celestialBodyId);
+  }
+
+  async confirmAsteroidScan(body, updatedAt) {
+    const { solarSystemId, epochMs, positionKm } = body.spatial;
+    return CelestialBody.findOneAndUpdate(
+      {
+        id: body.id, bodyType: 'asteroid', state: body.state, destroyedAt: null,
+        'observability.visibility': 'visible',
+        'spatial.solarSystemId': solarSystemId, 'spatial.epochMs': epochMs,
+        'spatial.positionKm.x': positionKm.x, 'spatial.positionKm.y': positionKm.y,
+        'spatial.positionKm.z': positionKm.z,
+      },
+      { $set: {
+        'observability.scanState': 'scanned', updatedAt,
+        ...(body.state === 'unscanned' && body.composition ? { state: 'active' } : {}),
+      } },
+      { returnDocument: 'after', runValidators: true }
+    ).lean();
   }
 
   /**

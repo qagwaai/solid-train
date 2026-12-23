@@ -19,6 +19,12 @@ const COLD_BOOT_STARTER_SUBSYSTEMS = [
   {
     itemType: 'sensor-array',
     displayName: 'Sensor Array',
+    damageStatus: ITEM_DAMAGE_STATUS.INTACT,
+  },
+  {
+    itemType: 'transponder',
+    displayName: 'Transponder',
+    damageStatus: ITEM_DAMAGE_STATUS.INTACT,
   },
   {
     itemType: 'power-distribution-bus',
@@ -106,9 +112,10 @@ function buildBackfilledSubsystemItems(ctx, ship, existingItems, options = {}) {
       id: `${ship.id}-starter-${subsystem.itemType}`,
       itemType: subsystem.itemType,
       displayName: subsystem.displayName,
+      tier: 1,
       launchable: false,
       state: ITEM_STATE.CONTAINED,
-      damageStatus: ITEM_DAMAGE_STATUS.DAMAGED,
+      damageStatus: subsystem.damageStatus || ITEM_DAMAGE_STATUS.DAMAGED,
       container: {
         containerType: ITEM_CONTAINER_TYPE.SHIP,
         containerId: ship.id,

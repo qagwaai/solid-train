@@ -31,6 +31,14 @@
     },
     "playerName": { "type": "string" },
     "characterId": { "type": "string" },
+    "firstCall": {
+      "type": "object", "required": ["assigneeCharacterId", "encounterId", "objective"],
+      "properties": {
+        "assigneeCharacterId": { "type": "string" },
+        "encounterId": { "type": "string" },
+        "objective": { "enum": ["scan", "add", "call", "completed"] }
+      }
+    },
     "missions": {
       "type": "array",
       "items": {

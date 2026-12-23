@@ -48,11 +48,15 @@ function createHandler({ characters = [], relationships = [], owners = [], owner
     charactersByPlayer: new Map([['pilotone', characters]]),
   });
   context.databaseService = {
-    async getCharacters(playerName) {
-      return characters;
+    async getPlayerByName(playerName) {
+      return { playerName, playerId: 'player-1', characters };
     },
-    async listCharacterContacts(characterId) {
-      return relationships.filter((entry) => entry.characterId === characterId);
+    communications: {
+      async captains() { return []; },
+      async contacts(playerId) {
+        assert.equal(playerId, 'player-1');
+        return relationships.map((entry) => ({ ...entry, saved: true }));
+      },
     },
     async getSeededNpcOwners(query) {
       if (ownerError) throw ownerError;
@@ -95,7 +99,7 @@ test('contact list paginates, searches literals, and preserves unavailable relat
   assert.equal(page.contacts.length, 1);
 });
 
-test('contact list distinguishes character isolation, unavailable, and transient lookup failure', async () => {
+test('contact list shares fleet contacts and distinguishes unavailable from transient lookup failure', async () => {
   const unavailable = createHandler({
     characters: [{ id: 'character-1' }, { id: 'character-2' }],
     relationships: [{ characterId: 'character-1', npcId: 'npc-removed', lastKnownName: 'Retained Name' }],
@@ -109,8 +113,8 @@ test('contact list distinguishes character isolation, unavailable, and transient
     },
   }));
   assert.equal(empty.success, true, JSON.stringify(empty));
-  assert.equal(empty.relationshipCount, 0);
-  assert.deepEqual(empty.contacts, []);
+  assert.equal(empty.relationshipCount, 1);
+  assert.equal(empty.contacts[0].callReason, 'unavailable');
 
   const missingRecord = await unavailable.handler.buildResponse(validPayload());
   assert.equal(missingRecord.success, true);
@@ -209,11 +213,12 @@ test('real NPC owner service failure is internal-error in contact handler', asyn
     },
   };
   context.databaseService = {
-    async getCharacters() {
-      return [{ id: 'character-1' }];
+    async getPlayerByName() {
+      return { playerName: 'PilotOne', playerId: 'player-1', characters: [{ id: 'character-1' }] };
     },
-    async listCharacterContacts() {
-      return [{ characterId: 'character-1', npcId: 'npc-1', lastKnownName: 'Old Name' }];
+    communications: {
+      async captains() { return []; },
+      async contacts() { return [{ saved: true, npcId: 'npc-1', lastKnownName: 'Old Name' }]; },
     },
     async getSeededNpcOwners(query) {
       return getSeededNpcOwners(context, GameStateDocument, query);

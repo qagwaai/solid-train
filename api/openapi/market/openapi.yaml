@@ -173,6 +173,8 @@ paths:
                             itemType: power-distribution-bus
                           - itemId: character-1-ship-generated-1-starter-ship-tractor-beam-5
                             itemType: ship-tractor-beam
+                          - itemId: character-1-ship-generated-1-starter-transponder-6
+                            itemType: transponder
                         ownership:
                           ownerType: player-character
                           playerId: player-1

@@ -79,24 +79,23 @@ environment values take precedence, including empty strings. A missing `.env`
 file is allowed; `PORT` defaults to `3000` when unset. The dotenv 18 fast parser
 is opt-in and is not enabled by the server.
 
-### Contacts index
+### Fleet contacts and first call
 
-Contacts requires a unique, visible, non-sparse, non-partial index on
-`charactercontacts` with keys `{ characterId: 1, npcId: 1 }`. Auto-indexing
-is disabled; without this index the Contacts list returns an internal error.
-Before provisioning it, inspect existing records for duplicate character/NPC
-pairs and resolve any duplicates with approval. Then create the index:
+Use a fresh account with a complete, higher-version seed package containing
+the `npc-jax` captain bust. The first starter ship fixes the account encounter
+origin. Identifying a captain and saving the contact are separate operations.
+`fleetcontacts` uses a unique document ID per player/NPC pair. No legacy
+character contact migration or index is required. Search and sort operate on
+the account's saved relationships, not on the global NPC catalog.
 
-```javascript
-db.charactercontacts.createIndex(
-  { characterId: 1, npcId: 1 },
-  { name: 'characterContact_unique_characterNpc', unique: true }
-);
-```
-
-Verify the index metadata after creation. The current handler searches and
-sorts each character's relationships in memory; the model's other declared
-indexes are not required for that behavior.
+Completing `first-target` assigns `jax-first-call` to that character once per
+account. Forge accepts that completion only after the character's starter
+Scavenger Pod repair is persisted (`damageProfile.overallStatus: intact`);
+launching at the First Target asteroid does not complete it. Only the assignee's recorded answer releases M-01. Callers poll for
+signal and dialogue changes; the fleet log contains call metadata only.
+`npccalls` holds one state record per account/call, and `npcturns` holds
+individual delivered turns scoped to the speaker and NPC. No automatic
+history pruning or index migration is performed.
 
 ## Development seed packages
 
@@ -124,6 +123,53 @@ from the latest complete package and preserves all non-refreshed components.
 The Sol GitHub workflow is disabled; the public release pipeline is deferred.
 See the [Sol refresh status and v1.0.2 validation](docs/sol-catalog-data.md#refreshing-snapshots).
 Preserve preceding packages and never reuse a version.
+
+### Jax First Call upgrade
+
+Use `add-jax` once on the latest verified **complete** pre-Jax package, not
+the non-Sol input archive. Confirm the baseline against the environment's
+successful version and manifest digest, and get owner approval for an unused
+higher version. The example below uses 1.0.4 and 1.0.5. Run from the repository
+root with dependencies installed and `SEED_PACKAGE_DIRECTORY` set in PowerShell.
+If the candidate is already staged, skip the build. Stop on any failed check.
+
+```powershell
+$baseline = Join-Path $env:SEED_PACKAGE_DIRECTORY 'seed-package-v1.0.4.zip'
+$stage = New-Item -ItemType Directory -Force -Path '.cache\seed-staging'
+$candidate = Join-Path $stage.FullName 'seed-package-v1.0.5.zip'
+python -B scripts\prepare-seed-package.py verify --archive $baseline
+python -B scripts\prepare-seed-package.py add-jax --baseline $baseline --version 1.0.5 --output $candidate
+python -B scripts\prepare-seed-package.py verify --archive $candidate
+node scripts\validate-seed-package.js $candidate
+$env:STELLAR_SEED_CANDIDATE = $candidate
+node --test test\seed-mongo-repository.test.js
+Get-FileHash -Algorithm SHA256 -LiteralPath $candidate
+```
+
+The offline checks do not connect to MongoDB. Compare against the baseline:
+only the manifest, one new non-market captain in `seed/npcs.json` and a
+transponder per Sol Pod kit in `seed/sol.json` should differ. Retain all
+bodies, other components and v2 evidence. New starter Pods receive a working
+scanner and transponder; new purchases use the current catalog even at
+markets with historical listings. This is not a player or inventory migration.
+
+**Only after owner approval**, with a verified backup, all writers stopped
+and the approved candidate hash confirmed, copy without overwriting:
+
+```powershell
+$destination = Join-Path $env:SEED_PACKAGE_DIRECTORY (Split-Path -Leaf $candidate)
+[IO.File]::Copy($candidate, $destination, $false)
+if ((Get-FileHash $destination).Hash -ne (Get-FileHash $candidate).Hash) { throw 'Package copy mismatch' }
+python -B scripts\prepare-seed-package.py verify --archive $destination
+```
+
+After successful verification, start **one** Forge with the intended database
+and seed directory (`npm run dev` for local development). Wait for
+`[seed] Package 1.0.5 applied successfully` before testing a fresh account.
+A later controlled restart should report `[seed] Package 1.0.5 is current`.
+Do not reset the database, remove the marker or overwrite the previous ZIP.
+
+### General package preparation
 
 For general preparation from repository definitions and the accepted non-Sol
 input archive, prepare a new complete package offline in a staging directory outside the
@@ -229,9 +275,27 @@ for availability, scientific values, authored placement, unknown global
 coordinates, and the distinction between horizon/reference radii and cinematic
 disk sizing. No travel routes or gates are added.
 
+## Optional NPC dialogue assistance
+
+At startup Forge checks `http://127.0.0.1:1234/api/v1/models` once, alongside
+game clock initialization, with a 1.5 second timeout. Only an `llm` with a
+loaded instance ID enables `ai-assisted` mode. Forge does not load models.
+Unreachable LM Studio, invalid responses, timeouts, unloaded models and
+embedding-only configurations leave Forge running in `authored-only` mode.
+Restart Forge to check again after changing the loaded model.
+
+For optional typed repair/tow questions, Forge sends only fixed topic labels
+to the local chat endpoint at `127.0.0.1:1234`. The model selects between
+approved wording variants; no player identifiers, raw questions or transcripts
+are sent. Invalid output, loss of the model or a three-second timeout leaves
+authored choices available without recording a fabricated answer.
+
 ## Socket.IO events
 
-- `welcome` (server -> client): sent on connection
+- `welcome` (server -> client): sent on every connection and reconnection with
+  `id`, `message` and `dialogueMode` (`authored-only` or `ai-assisted`). Authored
+  choices remain available in either mode. Only `ai-assisted` allows optional
+  typed questions. The model identifier stays on the server.
 - `message` (client -> server): broadcasts to all clients as `message`
 - `register` / `register-response`
 - `login` / `login-response`
@@ -243,6 +307,12 @@ disk sizing. No travel routes or gates are added.
 - `game-join` / `game-join-response`
 - `mission-upsert-request` / `mission-upsert-response`
 - `list-missions-request` / `list-missions-response`
+- `encounter-list-request` / `encounter-list-response`
+- `target-scan-request` / `target-scan-response`
+- `contact-add-request` / `contact-add-response`
+- `contact-list-request` / `contact-list-response`
+- `npc-call-request` / `npc-call-response`
+- `call-log-request` / `call-log-response`
 - `celestial-body-upsert-request` / `celestial-body-upsert-response`
 - `celestial-body-list-request` / `celestial-body-list-response`
 - `invalid-session` (server -> client): emitted when session validation fails

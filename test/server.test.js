@@ -3,6 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
+const { once } = require('node:events');
+const http = require('node:http');
 const { createServer, resolvePort, startServer } = require('../src/server');
 const {
   createTestServer,
@@ -191,6 +193,7 @@ test('startServer seeds before listening and uses committed package evidence', a
     const started = await startServer({
       port: String(freePort),
       host: '127.0.0.1',
+      lmStudioBaseUrl: `http://127.0.0.1:${freePort}`,
       mongoConnection,
       databaseService,
       seedDirectory: 'unused',
@@ -216,6 +219,15 @@ test('startServer seeds before listening and uses committed package evidence', a
     });
     assert.equal(started.server.address().address, '127.0.0.1');
 
+    // Nothing was listening on this port during the startup probe.
+    const client = connectClient(freePort);
+    try {
+      const welcome = await waitForEvent(client, 'welcome');
+      assert.equal(welcome.dialogueMode, 'authored-only');
+    } finally {
+      await closeClient(client);
+    }
+
     await started.shutdown();
     await exitPromise;
 
@@ -224,6 +236,74 @@ test('startServer seeds before listening and uses committed package evidence', a
     process.exit = originalExit;
   }
 });
+
+const unloadedModels = [
+  { type: 'llm', key: 'downloaded', loaded_instances: [] },
+  { type: 'embedding', loaded_instances: [{ id: 'embedding-model' }] },
+];
+
+for (const { scenario, models, expectedId } of [
+  { scenario: 'no loaded chat model', models: unloadedModels, expectedId: null },
+  {
+    scenario: 'a loaded chat model',
+    models: [...unloadedModels, { type: 'llm', loaded_instances: [{ id: 'local-chat' }] }],
+    expectedId: 'local-chat',
+  },
+  { scenario: 'invalid model list', models: null, expectedId: null },
+  { scenario: 'stalled response body', models: undefined, expectedId: null },
+]) {
+  test(`startServer announces dialogue mode with ${scenario}`, { timeout: 5000 }, async (t) => {
+    const requests = [];
+    const studio = http.createServer((request, response) => {
+      requests.push(`${request.method} ${request.url}`);
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      if (models === undefined) {
+        response.write('{"models":');
+        return;
+      }
+      response.end(JSON.stringify({ models }));
+    });
+    studio.listen(0, '127.0.0.1');
+    await once(studio, 'listening');
+    t.after(() => {
+      studio.close();
+      studio.closeAllConnections();
+    });
+
+    const started = await startServer({
+      host: '127.0.0.1',
+      port: String(await getAvailablePort()),
+      lmStudioBaseUrl: `http://127.0.0.1:${studio.address().port}`,
+      mongoConnection: { async connect() {}, getConnectionStatus: () => false },
+      databaseService: {
+        async getNavigationGameClock() { return null; },
+        async putNavigationGameClock(clock) { return clock; },
+      },
+      seedDirectory: 'unused',
+      createSeedRepository: () => ({}),
+      coordinateSeeds: async () => ({ navigationEvidence: { status: 'committed' } }),
+    });
+    t.after(async () => {
+      process.off('SIGINT', started.shutdown);
+      process.off('SIGTERM', started.shutdown);
+      await new Promise((resolve) => started.io.close(resolve));
+    });
+    if (!started.server.listening) await once(started.server, 'listening');
+    assert.equal(started.messageHandlerContext.chatModelId, expectedId);
+    for (let connection = 0; connection < 2; connection++) {
+      const client = connectClient(started.port);
+      try {
+        const welcome = await waitForEvent(client, 'welcome');
+        assert.equal(welcome.id, client.id);
+        assert.equal(welcome.dialogueMode, expectedId ? 'ai-assisted' : 'authored-only');
+        assert.equal('chatModelId' in welcome, false);
+      } finally {
+        await closeClient(client);
+      }
+    }
+    assert.deepEqual(requests, ['GET /api/v1/models']);
+  });
+}
 
 test('startServer stops and disconnects when seeding fails', async () => {
   let connected = false;
@@ -857,6 +937,7 @@ test('cold-boot launch-item succeeds for drone id emitted by ship-list-by-owner 
     assert.equal(launch.resolution.targetDestroyed, true);
     assert.equal(launch.resolution.targetCelestialBody.missionId, 'first-target');
     assert.equal(launch.resolution.yieldedItems[0].itemType, 'iron');
+    assert.equal('missionProgression' in launch, false);
 
     const postLaunchShipListPromise = waitForEvent(client, SHIP_LIST_RESPONSE_EVENT);
     client.emit(SHIP_LIST_REQUEST_EVENT, {
@@ -952,12 +1033,15 @@ test('cold-boot launch-item succeeds for drone id emitted by ship-list-by-owner 
       },
     });
     const missionList = await missionListPromise;
+    assert.equal(missionList.success, true);
     const firstTargetMission = missionList.missions.find(
       (mission) => mission.missionId === 'first-target'
     );
 
     assert.ok(firstTargetMission);
-    assert.equal(firstTargetMission.status, 'completed');
+    assert.equal(firstTargetMission.status, 'active');
+    assert.equal(missionList.missions.some((row) => row.missionId === 'jax-first-call'), false);
+    assert.equal(missionList.missions.some((row) => row.missionId === 'm-01'), false);
   } finally {
     await closeClient(client);
     io.close();
@@ -1695,13 +1779,14 @@ test('ship list returns ships for a character', async () => {
   const starterSubsystemTypes = [
     'propulsion-manifold',
     'sensor-array',
+    'transponder',
     'power-distribution-bus',
     'ship-tractor-beam',
   ];
   const subsystemRows = shipListResponse.ships[0].inventory.filter((item) =>
     starterSubsystemTypes.includes(item.itemType)
   );
-  assert.equal(subsystemRows.length, 4);
+  assert.equal(subsystemRows.length, 5);
 
   await closeClient(client);
   io.close();
@@ -2045,38 +2130,58 @@ test('mission-list integration emits only canonical statuses across completed/ac
     const addCharacter = await addCharacterPromise;
     assert.equal(addCharacter.success, true);
 
-    const activateFirstTargetPromise = waitForEvent(client, MISSION_ADD_RESPONSE_EVENT);
-    client.emit(MISSION_ADD_REQUEST_EVENT, {
-      playerName: 'MissionIntegrationPilot',
-      characterId: addCharacter.characterId,
-      missionId: 'first-target',
-      status: 'active',
-      sessionKey: loginResponse.sessionKey,
-    });
-    const activateFirstTarget = await activateFirstTargetPromise;
+    async function upsertMission(missionId, status) {
+      const correlationId = randomUUID();
+      const responsePromise = waitForEvent(client, MISSION_ADD_RESPONSE_EVENT);
+      client.emit(MISSION_ADD_REQUEST_EVENT, {
+        playerName: 'MissionIntegrationPilot',
+        characterId: addCharacter.characterId,
+        missionId,
+        status,
+        sessionKey: loginResponse.sessionKey,
+        correlationId,
+        requestIdentity: {
+          operation: 'mission-upsert',
+          entityType: 'mission',
+          containerId: addCharacter.characterId,
+        },
+      });
+      const response = await responsePromise;
+      assert.equal(response.correlationId, correlationId);
+      return response;
+    }
+
+    const activateFirstTarget = await upsertMission('first-target', 'active');
     assert.equal(activateFirstTarget.success, true);
 
-    const completeFirstTargetPromise = waitForEvent(client, MISSION_ADD_RESPONSE_EVENT);
-    client.emit(MISSION_ADD_REQUEST_EVENT, {
+    const premature = await upsertMission('first-target', 'completed');
+    assert.equal(premature.success, false);
+    assert.equal(premature.reason, 'repair-required');
+    assert.equal('mission' in premature, false);
+
+    const repairPromise = waitForEvent(client, SHIP_UPSERT_RESPONSE_EVENT);
+    client.emit(SHIP_UPSERT_REQUEST_EVENT, {
       playerName: 'MissionIntegrationPilot',
       characterId: addCharacter.characterId,
-      missionId: 'first-target',
-      status: 'completed',
       sessionKey: loginResponse.sessionKey,
+      correlationId: 'c8d2a5c4-3b6e-4f0a-9d1e-2b7f8a9c0d11',
+      requestIdentity: { operation: 'ship-upsert', entityType: 'ship', containerId: `${addCharacter.characterId}-ship-1` },
+      ship: {
+        id: `${addCharacter.characterId}-ship-1`,
+        damageProfile: {
+          overallStatus: 'intact', summary: 'Fully repaired', origin: 'cold-boot-scripted',
+          updatedAt: '2026-04-17T00:00:00.000Z', systems: [],
+        },
+      },
     });
-    const completeFirstTarget = await completeFirstTargetPromise;
+    assert.equal((await repairPromise).success, true);
+
+    const completeFirstTarget = await upsertMission('first-target', 'completed');
     assert.equal(completeFirstTarget.success, true);
 
-    const activateM01Promise = waitForEvent(client, MISSION_ADD_RESPONSE_EVENT);
-    client.emit(MISSION_ADD_REQUEST_EVENT, {
-      playerName: 'MissionIntegrationPilot',
-      characterId: addCharacter.characterId,
-      missionId: 'm-01',
-      status: 'active',
-      sessionKey: loginResponse.sessionKey,
-    });
-    const activateM01 = await activateM01Promise;
-    assert.equal(activateM01.success, true);
+    const activateM01 = await upsertMission('m-01', 'active');
+    assert.equal(activateM01.success, false);
+    assert.equal(activateM01.reason, 'first-call-required');
 
     const missionListPromise = waitForEvent(client, MISSION_LIST_RESPONSE_EVENT);
     client.emit(MISSION_LIST_REQUEST_EVENT, {
@@ -2096,6 +2201,10 @@ test('mission-list integration emits only canonical statuses across completed/ac
     assert.equal(missionList.correlationId, 'ab5d2e36-a7de-4f95-ab70-26743231a652');
     assert.equal(Array.isArray(missionList.missions), true);
     assert.ok(missionList.missions.length >= 3);
+    const firstCalls = missionList.missions.filter((row) => row.missionId === 'jax-first-call');
+    assert.equal(firstCalls.length, 1);
+    assert.equal(firstCalls[0].status, 'active');
+    assert.equal(missionList.missions.some((row) => row.missionId === 'm-01'), false);
 
     const emittedStatuses = missionList.missions.map((mission) => mission.status);
     const canonicalStatuses = new Set(['available', 'active', 'completed']);

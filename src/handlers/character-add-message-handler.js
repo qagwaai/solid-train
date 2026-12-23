@@ -4,6 +4,7 @@ const { CHARACTER_ADD_RESPONSE_EVENT } = require('../model/character-add');
 const { DEFAULT_MISSION_STATUS, DEFAULT_STARTER_MISSION_ID } = require('../model/mission');
 const { ITEM_STATE, ITEM_DAMAGE_STATUS, ITEM_CONTAINER_TYPE } = require('../model/canonical-items');
 const { STARTER_RULE, starterPosition } = require('../model/starter-belt');
+const { COLD_BOOT_STARTER_SUBSYSTEMS } = require('./context/starter-subsystem-items');
 const { BASIS_ID, MODEL_ID, shipRevision } = require('../model/navigation-placement');
 const { MIN_EPOCH_MS, MAX_EPOCH_MS } = require('./context/navigation-state-service');
 
@@ -96,84 +97,22 @@ class CharacterAddMessageHandler {
           this.context.getPlayer(response.playerName)?.playerId
         );
         if (!owningPlayerId) throw new Error('Registered player identity is unavailable');
-        const starterSubsystemItems = [
-          {
-            id: `${starterShipId}-starter-propulsion-manifold`,
-            itemType: 'propulsion-manifold',
-            displayName: 'Propulsion Manifold',
-            state: ITEM_STATE.CONTAINED,
-            damageStatus: ITEM_DAMAGE_STATUS.DAMAGED,
-            launchable: false,
-            container: {
-              containerType: ITEM_CONTAINER_TYPE.SHIP,
-              containerId: starterShipId,
-            },
-            owningPlayerId,
-            owningCharacterId: response.characterId,
-            spatial: null,
-            createdAt,
-            updatedAt: createdAt,
-            destroyedAt: null,
-            destroyedReason: null,
-          },
-          {
-            id: `${starterShipId}-starter-sensor-array`,
-            itemType: 'sensor-array',
-            displayName: 'Sensor Array',
-            state: ITEM_STATE.CONTAINED,
-            damageStatus: ITEM_DAMAGE_STATUS.DAMAGED,
-            launchable: false,
-            container: {
-              containerType: ITEM_CONTAINER_TYPE.SHIP,
-              containerId: starterShipId,
-            },
-            owningPlayerId,
-            owningCharacterId: response.characterId,
-            spatial: null,
-            createdAt,
-            updatedAt: createdAt,
-            destroyedAt: null,
-            destroyedReason: null,
-          },
-          {
-            id: `${starterShipId}-starter-power-distribution-bus`,
-            itemType: 'power-distribution-bus',
-            displayName: 'Power Distribution Bus',
-            state: ITEM_STATE.CONTAINED,
-            damageStatus: ITEM_DAMAGE_STATUS.DAMAGED,
-            launchable: false,
-            container: {
-              containerType: ITEM_CONTAINER_TYPE.SHIP,
-              containerId: starterShipId,
-            },
-            owningPlayerId,
-            owningCharacterId: response.characterId,
-            spatial: null,
-            createdAt,
-            updatedAt: createdAt,
-            destroyedAt: null,
-            destroyedReason: null,
-          },
-          {
-            id: `${starterShipId}-starter-ship-tractor-beam`,
-            itemType: 'ship-tractor-beam',
-            displayName: 'Tractor Beam',
-            state: ITEM_STATE.CONTAINED,
-            damageStatus: ITEM_DAMAGE_STATUS.DAMAGED,
-            launchable: false,
-            container: {
-              containerType: ITEM_CONTAINER_TYPE.SHIP,
-              containerId: starterShipId,
-            },
-            owningPlayerId,
-            owningCharacterId: response.characterId,
-            spatial: null,
-            createdAt,
-            updatedAt: createdAt,
-            destroyedAt: null,
-            destroyedReason: null,
-          },
-        ];
+        const starterSubsystemItems = COLD_BOOT_STARTER_SUBSYSTEMS.map((subsystem) => ({
+          ...subsystem,
+          id: `${starterShipId}-starter-${subsystem.itemType}`,
+          tier: 1,
+          state: ITEM_STATE.CONTAINED,
+          damageStatus: subsystem.damageStatus || ITEM_DAMAGE_STATUS.DAMAGED,
+          launchable: false,
+          container: { containerType: ITEM_CONTAINER_TYPE.SHIP, containerId: starterShipId },
+          owningPlayerId,
+          owningCharacterId: response.characterId,
+          spatial: null,
+          createdAt,
+          updatedAt: createdAt,
+          destroyedAt: null,
+          destroyedReason: null,
+        }));
         const starterItems = [
           {
             id: starterDroneId,
@@ -211,28 +150,7 @@ class CharacterAddMessageHandler {
               model: 'Scavenger Pod',
               tier: 1,
               createdAt,
-              inventory: [
-                {
-                  itemId: starterDroneId,
-                  itemType: 'expendable-dart-drone',
-                },
-                {
-                  itemId: `${starterShipId}-starter-propulsion-manifold`,
-                  itemType: 'propulsion-manifold',
-                },
-                {
-                  itemId: `${starterShipId}-starter-sensor-array`,
-                  itemType: 'sensor-array',
-                },
-                {
-                  itemId: `${starterShipId}-starter-power-distribution-bus`,
-                  itemType: 'power-distribution-bus',
-                },
-                {
-                  itemId: `${starterShipId}-starter-ship-tractor-beam`,
-                  itemType: 'ship-tractor-beam',
-                },
-              ],
+              inventory: starterItems.map(({ id, itemType }) => ({ itemId: id, itemType })),
               spatial: {
                 solarSystemId: 'sol',
                 frame: 'barycentric',

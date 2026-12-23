@@ -3,6 +3,7 @@
 const { MISSION_UPSERT_RESPONSE_EVENT } = require('../model/mission-upsert');
 const {
   DEFAULT_STARTER_MISSION_ID,
+  FIRST_CALL_ID,
   MISSION_CATALOG_IDS,
   MISSION_CATALOG_ID_SET,
   MISSION_PREREQUISITES_BY_ID,
@@ -79,7 +80,7 @@ class MissionUpsertMessageHandler {
     const unlocked = [];
 
     for (const missionId of MISSION_CATALOG_IDS) {
-      if (missionsById.has(missionId)) {
+      if (missionsById.has(missionId) || missionId === FIRST_CALL_ID) {
         continue;
       }
 
@@ -207,6 +208,22 @@ class MissionUpsertMessageHandler {
     delete nextMission.statusDetail;
 
     return nextMission;
+  }
+
+  // Persisted ship state is the only repair evidence; client gate state is not trusted.
+  async hasRepairedStarterPodAsync(payload) {
+    const player = await this.context.getPlayerAsync(payload?.playerName, { strict: true });
+    const characterId = this.context.toNonEmptyString(payload?.characterId);
+    const character = this.context.databaseService
+      ? player?.characters?.find((entry) => entry.id === characterId)
+      : this.context.findCharacter(payload?.playerName, characterId);
+    const pod = character?.ships?.find((ship) => ship.id === `${characterId}-ship-1`);
+    const owner = pod?.ownership;
+    const playerId = this.context.toNonEmptyString(player?.playerId);
+    return this.context.toNonEmptyString(pod?.model).toLowerCase() === 'scavenger pod' &&
+      Boolean(playerId) && owner?.ownerType === 'player-character' &&
+      owner.playerId === playerId && owner.characterId === characterId &&
+      pod.damageProfile?.overallStatus === 'intact';
   }
 
   async ensureUnlockedMissionsAsync(parsed) {
@@ -449,19 +466,44 @@ class MissionUpsertMessageHandler {
           payload?.characterId
         );
 
+        const { missionId, status } = response.mission;
         const starterActivation =
           response.mission.missionId === DEFAULT_STARTER_MISSION_ID &&
           response.mission.status === 'active';
         const existingMissions = await this.context.getMissionsAsync(
           payload?.playerName,
           payload?.characterId,
-          { strict: starterActivation }
+          { strict: starterActivation || missionId === 'm-01' || missionId === DEFAULT_STARTER_MISSION_ID }
         );
         const existingMission = existingMissions.find(
           (mission) => mission.missionId === response.mission.missionId
         );
 
         const existingStatus = this.context.toNonEmptyString(existingMission?.status);
+        const locked = missionId === 'm-01' && !existingStatus;
+        const repairRequired = missionId === DEFAULT_STARTER_MISSION_ID && status === 'completed' &&
+          existingStatus !== 'completed' && !(await this.hasRepairedStarterPodAsync(payload));
+        if (repairRequired) {
+          const rejected = {
+            ...response, success: false, reason: 'repair-required',
+            message: 'Repair the Scavenger Pod before completing First Target',
+          };
+          delete rejected.mission;
+          socket.emit(MISSION_UPSERT_RESPONSE_EVENT, rejected);
+          return rejected;
+        }
+        if (locked || missionId === FIRST_CALL_ID ||
+            (missionId === DEFAULT_STARTER_MISSION_ID && existingStatus === 'completed' && status !== 'completed')) {
+          const rejected = {
+            ...response,
+            success: false,
+            reason: locked ? 'first-call-required' : 'server-managed',
+            message: locked ? 'Complete Jax First Call before M-01' : 'Mission progress is server-managed',
+          };
+          delete rejected.mission;
+          socket.emit(MISSION_UPSERT_RESPONSE_EVENT, rejected);
+          return rejected;
+        }
         if (starterActivation && !existingStatus) {
           throw new Error('Starter mission is unavailable');
         }
@@ -487,7 +529,7 @@ class MissionUpsertMessageHandler {
           payload?.playerName,
           payload?.characterId,
           missionWithTimestamps,
-          { strict: starterActivation }
+          { strict: starterActivation || missionId === DEFAULT_STARTER_MISSION_ID }
         );
 
         await this.ensureUnlockedMissionsAsync({

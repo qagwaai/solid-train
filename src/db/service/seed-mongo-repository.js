@@ -662,7 +662,8 @@ function createSeedMongoRepository(options = {}) {
       { key: 'stars', current: db.stars, systemOf: (x) => x.systemId },
       { key: 'bodies', current: db.bodies, systemOf: (x) => x.spatial?.solarSystemId },
       { key: 'markets', current: db.markets, systemOf: (x) => x.solarSystemId },
-      { key: 'npcs', current: db.owners, systemOf: (x) => x.solarSystemId },
+      { key: 'npcs', current: db.busts, systemOf: (x) =>
+        x.captain?.solarSystemId ?? db.owners.get(x.npcId)?.solarSystemId },
     ]) assertOwnedExisting(owned[key], current, key, systemOf);
     for (const id of owned.npcs.keys()) if (!db.busts.has(id)) throw new Error(`Missing owned NPC bust: ${id}`);
     const bodySeeds = index([...data.sol.bodies, ...data.copperValeSeed.bodies, ...deliveryBodies], 'id', 'seed body');
@@ -676,7 +677,9 @@ function createSeedMongoRepository(options = {}) {
     const systemSeeds = index(data.solarSystems, 'id', 'seed system');
     const ownerSeeds = index(data.npcs.owners, 'npcId', 'seed NPC owner');
     const bustSeeds = index(data.npcs.busts, 'npcId', 'seed NPC bust');
-    if (ownerSeeds.size !== bustSeeds.size || [...ownerSeeds.keys()].some((id) => !bustSeeds.has(id))) {
+    const captains = data.npcs.busts.filter((bust) => bust.captain);
+    if (ownerSeeds.size + captains.length !== bustSeeds.size ||
+        [...ownerSeeds.keys()].some((id) => !bustSeeds.has(id) || bustSeeds.get(id).captain)) {
       throw new Error('NPC seed owner/bust identities differ');
     }
     validatePriorNavigation(marker, owned, db, bodySeeds, marketSeeds);
@@ -765,7 +768,25 @@ function createSeedMongoRepository(options = {}) {
       addOwned(parts, record.solarSystemId, 'markets', id);
       advanceMarkets();
     }
-    const advanceNpcs = seedProgress(progress, 'Checking NPCs', ownerSeeds.size);
+    const advanceNpcs = seedProgress(progress, 'Checking NPCs', bustSeeds.size);
+    for (const bust of captains) {
+      const id = bust.npcId;
+      checkCollision(owned.npcs, db.busts, id, 'NPC captain');
+      const previous = db.busts.get(id);
+      if (db.owners.has(id) || (previous && !isDeepStrictEqual(previous.captain, bust.captain))) {
+        throw new Error(`NPC captain identity or template conflict: ${id}`);
+      }
+      const fields = previous ? prepareNpcBustSeedUpdate(previous, bust) : null;
+      if (fields && Object.keys(fields).length) fields.updatedAt = timestamp();
+      const record = previous ? effective(previous, fields) : clone(bust);
+      if (!previous) assertSeedFieldsRetained(record,
+        new schemaModels.NpcBust(record).toObject(), `busts:${id}`);
+      await validate(schemaModels.NpcBust, record, id);
+      ops.busts.push({ id, previous, record, fields });
+      next.busts.set(id, record);
+      addOwned(parts, bust.captain.solarSystemId, 'npcs', id);
+      advanceNpcs();
+    }
     for (const [id, seedOwner] of ownerSeeds) {
       checkCollision(owned.npcs, db.owners, id, 'NPC owner');
       checkCollision(owned.npcs, db.busts, id, 'NPC bust');

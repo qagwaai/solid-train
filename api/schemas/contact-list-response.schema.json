@@ -25,6 +25,7 @@
     "playerName": {
       "type": "string"
     },
+    "shipId": { "type": "string" },
     "characterId": {
       "type": "string",
       "description": "Success: owned character ID. Failure: empty string or the malformed/invalid request value may be echoed; missing is allowed for malformed requests."
@@ -84,7 +85,7 @@
       "required": [
         "npcId",
         "name",
-        "status"
+        "status", "saved", "callable", "callReason", "distanceKm", "oneWaySeconds"
       ],
       "properties": {
         "npcId": {
@@ -99,6 +100,11 @@
           "pattern": "\\S",
           "description": "Current authoritative, nonblank NPC name when available; otherwise the durable last known, nonblank relationship name. It is not a placeholder synthesized from npcId or a market/ship label."
         },
+        "saved": { "const": true },
+        "callable": { "type": "boolean" },
+        "callReason": { "enum": [null, "ship-required", "not-callable", "unavailable", "first-target-required", "wrong-speaker", "out-of-range", "position-unavailable"] },
+        "distanceKm": { "type": ["number", "null"], "minimum": 0 },
+        "oneWaySeconds": { "type": ["number", "null"], "minimum": 0 },
         "status": {
           "type": "string",
           "enum": [
@@ -107,6 +113,9 @@
           ]
         }
       },
+      "if": { "properties": { "callable": { "const": true } } },
+      "then": { "properties": { "status": { "const": "available" }, "callReason": { "type": "null" }, "distanceKm": { "type": "number", "maximum": 599584.916 }, "oneWaySeconds": { "type": "number", "maximum": 2 } } },
+      "else": { "properties": { "callReason": { "type": "string" } } },
       "additionalProperties": false
     }
   },

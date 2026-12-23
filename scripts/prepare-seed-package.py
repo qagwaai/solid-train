@@ -272,6 +272,77 @@ def prepare(input_archive, output, version):
             "fieldPolicyReview": "complete"}
 
 
+def add_jax(baseline, output, version):
+    """Carry forward a verified full archive, including any v2 transformation evidence."""
+    baseline, output = Path(baseline).resolve(), Path(output).resolve()
+    if baseline.parent in output.parents or output.name != seed_input.package_filename(version):
+        raise ValueError("Use a separate staging directory and the matching versioned filename")
+    previous = verify(baseline)
+    if version_key(version) <= version_key(previous["packageVersion"]):
+        raise ValueError("Choose a higher unused package version")
+    with zipfile.ZipFile(baseline) as source:
+        raw_manifest = source.read(MANIFEST)
+        if hashlib.sha256(raw_manifest).hexdigest() != previous["manifestSha256"]:
+            raise ValueError("Baseline changed during preparation")
+        manifest = seed_input._json(raw_manifest)
+
+        def read_component(key):
+            raw = source.read(COMPONENTS[key])
+            if hashlib.sha256(raw).hexdigest() != manifest["components"][key]["sha256"]:
+                raise ValueError(f"Baseline component changed during preparation: {key}")
+            return raw
+
+        sol = seed_input._json(read_component("sol"))
+        npcs = seed_input._json(read_component("npcs"))
+        result = subprocess.run(
+            ["node", str(ROOT / "scripts/build-seed-components.js"), "jax"],
+            input=_encoded(sol["epoch"]), stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=ROOT,
+        )
+        if result.returncode:
+            raise ValueError("Jax seed build failed: " + result.stderr.decode("utf-8", "replace"))
+        additions = seed_input._json(result.stdout)
+        bust, transponder = additions["bust"], additions["transponder"]
+        if any(row["npcId"] == bust["npcId"] for row in npcs["busts"] + npcs["owners"]):
+            raise ValueError("Jax identity already present; check the selected baseline")
+        npcs["busts"].append(bust)
+        count = 0
+        for market in sol["markets"]:
+            for listing in market["shipListings"]:
+                if listing["itemId"] != "scavenger-pod":
+                    continue
+                kit = listing["starterInventory"]
+                if any(item["itemType"] == "transponder" for item in kit):
+                    raise ValueError("Pod already includes a transponder; review baseline")
+                kit.append(transponder)
+                count += 1
+        if not count:
+            raise ValueError("No Sol Scavenger Pod listings found")
+        changes = {"sol": _encoded(sol), "npcs": _encoded(npcs)}
+        manifest["packageVersion"] = version
+        with output.open("xb") as stream:
+            try:
+                with zipfile.ZipFile(stream, "w") as target:
+                    for key, name in COMPONENTS.items():
+                        raw = changes[key] if key in changes else read_component(key)
+                        if key in changes:
+                            manifest["components"][key].update(
+                                bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest())
+                        target.writestr(zipfile.ZipInfo(name), raw, compress_type=zipfile.ZIP_DEFLATED)
+                    target.writestr(zipfile.ZipInfo(MANIFEST), _encoded(manifest),
+                                    compress_type=zipfile.ZIP_DEFLATED)
+            except BaseException:
+                stream.close()
+                output.unlink()
+                raise
+    try:
+        checked = verify(output)
+    except BaseException:
+        output.unlink()
+        raise
+    return {**checked, "baseline": previous, "podListingsUpdated": count,
+            "outputSha256": hashlib.sha256(output.read_bytes()).hexdigest()}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -279,12 +350,20 @@ def main():
     create.add_argument("--input", type=Path, required=True)
     create.add_argument("--output", type=Path, required=True)
     create.add_argument("--version", required=True)
+    jax = commands.add_parser("add-jax")
+    jax.add_argument("--baseline", type=Path, required=True)
+    jax.add_argument("--output", type=Path, required=True)
+    jax.add_argument("--version", required=True)
     check = commands.add_parser("verify")
     check.add_argument("--archive", type=Path, required=True)
     args = parser.parse_args()
     try:
-        result = (prepare(args.input, args.output, args.version) if args.command == "prepare"
-                  else verify(args.archive))
+        if args.command == "add-jax":
+            result = add_jax(args.baseline, args.output, args.version)
+        elif args.command == "prepare":
+            result = prepare(args.input, args.output, args.version)
+        else:
+            result = verify(args.archive)
         print(json.dumps(result, indent=2))
     except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as error:
         parser.exit(1, f"Seed package failed: {error}\n")

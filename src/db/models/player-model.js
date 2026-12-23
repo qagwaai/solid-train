@@ -171,6 +171,24 @@ function createPlayerModelArtifacts({ mongoose, shipSchema, missionSchema }) {
       default: null,
     },
     characters: [characterSchema],
+    encounterOrigin: {
+      type: new mongoose.Schema({
+        id: { type: String, required: true },
+        epochMs: { type: Number, required: true },
+        x: { type: Number, required: true },
+        y: { type: Number, required: true },
+        z: { type: Number, required: true },
+      }, { _id: false }),
+      default: undefined,
+    },
+    firstCall: {
+      type: new mongoose.Schema({
+        assigneeCharacterId: { type: String, required: true },
+        completed: { type: Boolean, required: true },
+        callId: String,
+      }, { _id: false }),
+      default: undefined,
+    },
     createdAt: {
       type: Date,
       default: Date.now,

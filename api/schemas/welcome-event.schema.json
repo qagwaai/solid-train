@@ -2,9 +2,14 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "welcome-event",
   "type": "object",
-  "required": ["id", "message"],
+  "required": ["id", "message", "dialogueMode"],
   "properties": {
     "id": { "type": "string" },
-    "message": { "type": "string" }
+    "message": { "type": "string" },
+    "dialogueMode": {
+      "type": "string",
+      "enum": ["authored-only", "ai-assisted"],
+      "description": "Forge's NPC dialogue mode at connection or reconnection. Only ai-assisted enables optional free-text questions."
+    }
   }
 }

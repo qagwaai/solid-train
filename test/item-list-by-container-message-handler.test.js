@@ -254,12 +254,13 @@ test('ItemListByContainerMessageHandler backfills cold-boot starter subsystem it
   });
 
   assert.equal(response.success, true);
-  assert.equal(response.items.length, 4);
+  assert.equal(response.items.length, 5);
 
   const byType = new Map(response.items.map((item) => [item.itemType, item]));
   for (const itemType of [
     'propulsion-manifold',
     'sensor-array',
+    'transponder',
     'power-distribution-bus',
     'ship-tractor-beam',
   ]) {
@@ -268,7 +269,7 @@ test('ItemListByContainerMessageHandler backfills cold-boot starter subsystem it
     assert.equal(item.id, `ship-1-starter-${itemType}`);
     assert.equal(item.tier, 1);
     assert.equal(item.state, 'contained');
-    assert.equal(item.damageStatus, 'damaged');
+    assert.equal(item.damageStatus, ['sensor-array', 'transponder'].includes(itemType) ? 'intact' : 'damaged');
     assert.equal(item.launchable, false);
     assert.deepEqual(item.container, {
       containerType: 'ship',
@@ -471,14 +472,15 @@ test('ItemListByContainerMessageHandler persists backfilled starter subsystem ro
   });
 
   assert.equal(response.success, true);
-  assert.equal(response.items.length, 4);
-  assert.equal(persistedItems.length, 4);
+  assert.equal(response.items.length, 5);
+  assert.equal(persistedItems.length, 5);
   const persistedTypes = persistedItems.map((item) => item.itemType).sort();
   assert.deepEqual(persistedTypes, [
     'power-distribution-bus',
     'propulsion-manifold',
     'sensor-array',
     'ship-tractor-beam',
+    'transponder',
   ]);
   assert.equal(
     response.items.every((item) => item.tier === 1),

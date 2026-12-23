@@ -1,6 +1,7 @@
 'use strict';
 
 const { createHash } = require('node:crypto');
+const { SHIP_MARKET_CATALOG_V1 } = require('./ship-market-catalog');
 const { MessageHandlerContext } = require('../handlers/message-handler-context');
 const { createSeedMarketPayload } = require('../handlers/context/context-bootstrap-service');
 const { previewCopperValeP4 } = require('./non-sol-p4-preview');
@@ -347,7 +348,8 @@ function starCenteredEnvelope(host, stationRadiusKm) {
 
 function aggregateCanonicalSupply(markets, epoch) {
   const context = new MessageHandlerContext({ createId: () => 'offline-preview-only' });
-  const payloads = markets.map((market) => createSeedMarketPayload(context, market, epoch));
+  const payloads = markets.map((market) =>
+    createSeedMarketPayload(context, market, epoch, SHIP_MARKET_CATALOG_V1));
   const perItem = new Map();
   for (const payload of payloads) {
     for (const item of payload.inventory) {

@@ -204,8 +204,21 @@ const craftableItemsSource = [
   {
     itemType: 'sensor-array',
     displayName: 'Sensor Array',
-    description:
-      'Starter ship sensor subsystem. Cold-boot ships begin with a damaged unit installed.',
+    description: 'Ship scanner. An intact Tier 1 array detects targets within 100 km.',
+    launchable: false,
+    category: ITEM_CATEGORY.SUBSYSTEM,
+    tier: 1,
+    rarity: ITEM_RARITY.COMMON,
+    craftingRequirements: [],
+    dependentItems: [],
+    buyPrice: null,
+    sellPrice: null,
+  },
+  {
+    itemType: 'transponder',
+    displayName: 'Transponder',
+    description: 'Broadcasts ship identity when intact. Not needed to scan or call.',
+    launchable: false,
     category: ITEM_CATEGORY.SUBSYSTEM,
     tier: 1,
     rarity: ITEM_RARITY.COMMON,

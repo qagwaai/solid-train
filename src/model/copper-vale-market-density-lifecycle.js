@@ -5,6 +5,7 @@ const mongoose = require('mongoose');
 const { Market, GameStateDocument } = require('../db/models');
 const { MessageHandlerContext } = require('../handlers/message-handler-context');
 const { createSeedMarketPayload } = require('../handlers/context/context-bootstrap-service');
+const { SHIP_MARKET_CATALOG_V1 } = require('./ship-market-catalog');
 const { previewCopperValeMarketDensity } = require('./copper-vale-market-density-preview');
 const { protectedSnapshot } = require('./copper-vale-protected-snapshot');
 const {
@@ -34,7 +35,7 @@ function buildCopperValeDensityPlan() {
   const context = new MessageHandlerContext({ databaseService: {}, log: () => {} });
   const markets = preview.proposedAdditions.map((station) => {
     const document = new Market(
-      createSeedMarketPayload(context, station, preview.epoch)
+      createSeedMarketPayload(context, station, preview.epoch, SHIP_MARKET_CATALOG_V1)
     ).toObject();
     /** @type {any} */
     const normalized = { ...persistedMarketFields(document), trajectory: document.trajectory };

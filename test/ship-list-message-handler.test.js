@@ -738,12 +738,13 @@ test('ShipListMessageHandler backfills cold-boot starter subsystem inventory ite
 
   assert.equal(response.success, true);
   const inventory = response.ships[0].inventory;
-  assert.equal(inventory.length, 4);
+  assert.equal(inventory.length, 5);
 
   const byType = new Map(inventory.map((item) => [item.itemType, item]));
   for (const itemType of [
     'propulsion-manifold',
     'sensor-array',
+    'transponder',
     'power-distribution-bus',
     'ship-tractor-beam',
   ]) {
@@ -752,7 +753,7 @@ test('ShipListMessageHandler backfills cold-boot starter subsystem inventory ite
     assert.equal(item.id, `ship-1-starter-${itemType}`);
     assert.equal(item.tier, 1);
     assert.equal(item.state, 'contained');
-    assert.equal(item.damageStatus, 'damaged');
+    assert.equal(item.damageStatus, ['sensor-array', 'transponder'].includes(itemType) ? 'intact' : 'damaged');
     assert.equal(item.launchable, false);
     assert.deepEqual(item.container, {
       containerType: 'ship',
@@ -1021,6 +1022,7 @@ test('ShipListMessageHandler backfills for legacy model value scavenger-pod', as
     'propulsion-manifold',
     'sensor-array',
     'ship-tractor-beam',
+    'transponder',
   ]);
   assert.equal(
     response.ships[0].inventory.every((item) => item.tier === 1),

@@ -9,6 +9,7 @@ const { buildSeedNavigationEvidence } = require('../src/db/service/seed-navigati
 const { prepareSeedPackage } = require('../src/db/service/seed-package-manifest');
 const { validateSeedComponents } = require('../src/db/service/seed-components-validation');
 const { classifySeedPlanet } = require('../src/model/planet-physical-family');
+const { buildJaxSeed, JAX_ID } = require('../src/model/captain-seed');
 const {
   createSeedMongoRepository, MARKER_KEY, mongoPaths, validateRelationships, validatePlacement, deriveSystem,
   changedPlanetCheckpointKeys, assertNoConflictingPlanetCheckpoints,
@@ -321,6 +322,31 @@ test('initial seed writes partitions before marker and uses fresh gameplay times
   const marker = models.GameStateDocument.rows.find((row) => row.key === MARKER_KEY).value;
   assert.equal(marker.ownership.partitions.length, 1);
   assert.ok(marker.navigationEvidence.celestialModels['sol-earth']);
+});
+
+test('a later package adds Jax once without creating a market owner or changing gameplay', async () => {
+  const { data, seed, models, create } = await fixture();
+  const initial = create();
+  await initial.getSuccessfulMarker();
+  await initial.assertNoLegacySeedData();
+  await apply(initial, data, seed, null);
+  const market = models.Market.rows[0];
+  market.shipListings[0].quantityAvailable = 0;
+  const owners = models.GameStateDocument.rows.find((row) => row.key === 'market-owner-state-v1');
+  const before = copy(owners.value.owners);
+  data.npcs.busts.push(buildJaxSeed('2000-01-01T12:00:00.000Z'));
+  for (const version of ['1.0.1', '1.0.2']) {
+    const repo = create();
+    await apply(repo, data, { ...seed, version, manifestSha256: version.at(-1).repeat(64) },
+      await repo.getSuccessfulMarker());
+    const jax = models.NpcBust.rows.filter((row) => row.npcId === JAX_ID);
+    assert.equal(jax.length, 1);
+    assert.equal(jax[0].captain.ownerType, 'npc-friendly');
+    assert.equal(jax[0].captain.transponder.damageStatus, 'intact');
+    assert.equal(jax[0].descriptor.scar, 'brow-left');
+    assert.deepEqual(owners.value.owners, before);
+    assert.equal(market.shipListings[0].quantityAvailable, 0);
+  }
 });
 
 test('later versions retain omitted models and gameplay fields', async () => {

@@ -13,6 +13,7 @@
   "properties": {
     "success": { "type": "boolean" },
     "message": { "type": "string" },
+    "reason": { "const": "first-call-required" },
     "correlationId": {
       "type": "string",
       "format": "uuid",

@@ -2,7 +2,8 @@
 
 const DEFAULT_SHIP_BASE_RATE_PER_TIER = 500;
 
-const SHIP_MARKET_CATALOG = Object.freeze([
+// Historical Copper Vale plans include these exact starter quantities in their approved hashes.
+const SHIP_MARKET_CATALOG_V1 = Object.freeze([
   Object.freeze({
     itemId: 'scavenger-pod',
     shipModel: 'Scavenger Pod',
@@ -49,6 +50,18 @@ const SHIP_MARKET_CATALOG = Object.freeze([
   }),
 ]);
 
+const SHIP_MARKET_CATALOG = Object.freeze([
+  Object.freeze({
+    ...SHIP_MARKET_CATALOG_V1[0],
+    starterInventory: Object.freeze([
+      ...SHIP_MARKET_CATALOG_V1[0].starterInventory,
+      Object.freeze({
+        itemType: 'transponder', displayName: 'Transponder', tier: 1, quantity: 1, launchable: false,
+      }),
+    ]),
+  }),
+]);
+
 const SHIP_MARKET_CATALOG_BY_ID = new Map(
   SHIP_MARKET_CATALOG.map((entry) => [entry.itemId, entry])
 );
@@ -63,13 +76,13 @@ function computeShipListingUnitPrice(entry) {
   return tier * baseRate;
 }
 
-function buildDefaultShipListings(asOfTimestamp) {
+function buildDefaultShipListings(asOfTimestamp, catalog = SHIP_MARKET_CATALOG) {
   const createdAt =
     typeof asOfTimestamp === 'string' && asOfTimestamp.trim()
       ? asOfTimestamp.trim()
       : new Date().toISOString();
 
-  return SHIP_MARKET_CATALOG.map((entry) => ({
+  return catalog.map((entry) => ({
     listingId: `seed-ship-${entry.itemId}`,
     itemId: entry.itemId,
     shipModel: entry.shipModel,
@@ -92,6 +105,7 @@ function buildDefaultShipListings(asOfTimestamp) {
 
 module.exports = {
   DEFAULT_SHIP_BASE_RATE_PER_TIER,
+  SHIP_MARKET_CATALOG_V1,
   SHIP_MARKET_CATALOG,
   SHIP_MARKET_CATALOG_BY_ID,
   computeShipListingUnitPrice,

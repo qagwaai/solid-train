@@ -39,6 +39,7 @@ class MessageHandlerContext {
     this.celestialBodiesById = options.celestialBodiesById || new Map();
     this.itemsById = options.itemsById || new Map();
     this.npcBustsById = options.npcBustsById || new Map();
+    this.chatModelId = null;
     this.seededNpcOwnersById = options.seededNpcOwnersById || new Map();
     this.marketsByKey = options.marketsByKey || new Map();
     this.databaseService = options.databaseService || null;

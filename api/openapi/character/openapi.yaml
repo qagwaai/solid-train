@@ -75,8 +75,12 @@ paths:
   /socket/character-delete:
     post:
       summary: character-delete-request
+      x-socket-request-event: character-delete-request
+      x-socket-response-event: character-delete-response
       description: |
         Deletes an existing character from the authenticated player's roster.
+        The active jax-first-call assignee cannot be deleted until the call
+        connects. Do not transfer the mission or delete fleet contacts.
 
         Preconditions:
         - Every request must include a client-generated `correlationId` (UUID v4).
@@ -110,6 +114,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/CharacterDeleteResponse'
               examples:
+                requiredCall:
+                  value:
+                    success: false
+                    reason: first-call-required
+                    message: Complete Jax First Call before deleting this character
+                    playerName: DeletePilot
+                    characterId: character-1
+                    correlationId: c157c8a1-d7aa-4e66-8654-03fd69acb57d
+                    requestIdentity: { operation: character-delete, entityType: character, containerId: character-1 }
                 successfulCharacterDelete:
                   summary: Success echoes correlation metadata with deleted character context
                   value:

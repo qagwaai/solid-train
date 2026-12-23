@@ -1,0 +1,294 @@
+openapi: 3.1.0
+info:
+  title: Stellar API - Fleet encounters and calls
+  version: 4.0.0
+  description: |
+    Virtual POSTs are Socket.IO events, never HTTP. All requests include playerName,
+    sessionKey, owned characterId, active owned shipId, fresh UUID v4 correlationId
+    and requestIdentity {operation: exact path suffix, entityType: contact,
+    containerId: characterId}. Forge scopes by authenticated account, never a
+    client account ID or coordinates. Success echoes characterId and shipId.
+    All responses echo correlationId and requestIdentity (null if missing).
+    Ignore stale correlation, actor, call or revision. Failures have success:false,
+    message and reason (localize reason, never parse message). Invalid sessions
+    also emit invalid-session. No push; refresh after changes and reconnect.
+servers:
+  - url: http://localhost:3000
+paths:
+  /socket/encounter-list:
+    post:
+      operationId: socketEncounterList
+      tags: [Contact]
+      summary: List the fleet's persistent NPC ships independently of markets
+      x-socket-request-event: encounter-list-request
+      x-socket-response-event: encounter-list-response
+      description: |
+        Use the same entries for exterior, Sol list and Viewer; never merge into
+        owned ships. Sol's friendly miner is placed once at the account's first
+        starter position plus (-9,1.4,5.5) km. Model Mining Skiff, tier 1.
+        Static position, original epoch,
+        opaque stable encounterId and shipId survive switches and reseeds.
+        Show label until identified. broadcast:null reveals no captain. After
+        identification the fleet can reopen details here without rescanning.
+        Keep distant targets selectable; guide back within scanner range (100 km at Tier 1).
+        distanceKm is null when no common position is available.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '../../schemas/communications.schema.json#/definitions/encounterListRequest' }
+            example: { playerName: Pilot, sessionKey: session-1, characterId: c1, shipId: s1, correlationId: 05bf6f98-a26f-4ccb-aa53-ef81259e8303, requestIdentity: { operation: encounter-list, entityType: contact, containerId: c1 } }
+      responses:
+        '200':
+          description: encounter-list-response
+          content:
+            application/json:
+              schema: { $ref: '../../schemas/communications.schema.json#/definitions/encounterListResponse' }
+              examples:
+                unidentified:
+                  value:
+                    success: true
+                    message: Encounters retrieved
+                    characterId: c1
+                    shipId: s1
+                    correlationId: 05bf6f98-a26f-4ccb-aa53-ef81259e8303
+                    requestIdentity: { operation: encounter-list, entityType: contact, containerId: c1 }
+                    encounters:
+                      - encounterId: encounter-1
+                        shipId: npc-ship-1
+                        ownerType: npc-friendly
+                        label: Unidentified mining ship
+                        model: Mining Skiff
+                        tier: 1
+                        spatial: { solarSystemId: sol, frame: barycentric, positionKm: { x: 399999991, y: 1.4, z: 5.5 }, epochMs: 1790000000000 }
+                        distanceKm: 10.64
+                        broadcast: null
+                        saved: false
+                invalidActor:
+                  value: { success: false, message: Ship not found, reason: ship-not-found, correlationId: 05bf6f98-a26f-4ccb-aa53-ef81259e8303, requestIdentity: { operation: encounter-list, entityType: contact, containerId: c1 } }
+  /socket/target-scan:
+    post:
+      operationId: socketTargetScan
+      tags: [Contact]
+      summary: Validate a ship or asteroid scan on the server
+      x-socket-request-event: target-scan-request
+      x-socket-response-event: target-scan-response
+      description: |
+        targetId is encounterId for ship, canonical body id for asteroid.
+        Use the highest contained intact `sensor-array` tier for both; same system.
+        Inclusive range in km by tier 1 through 20 respectively:
+        100, 250, 750, 2500, 7500, 25000, 75000, 250000, 750000, 2000000,
+        5000000, 12000000, 25000000, 45000000, 70000000, 95000000,
+        115000000, 130000000, 142000000, 150000000.
+        Missing/damaged equipment, lost position or range
+        fails even during Cold Boot. A timer is not success. Asteroid success
+        records the scan on the existing body, not a mining operation. No
+        celestial-body-upsert is required. Ship success returns encounter:
+        null broadcast means no working sender itemType `transponder` or identified captain;
+        no Add. A working broadcast persists fleet identification, not a contact.
+        The receiving ship's own transponder is irrelevant to scanning or calling.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '../../schemas/communications.schema.json#/definitions/targetScanRequest' }
+            examples:
+              ship:
+                value: { playerName: Pilot, sessionKey: session-1, characterId: c1, shipId: s1, correlationId: 15bf6f98-a26f-4ccb-aa53-ef81259e8303, requestIdentity: { operation: target-scan, entityType: contact, containerId: c1 }, targetType: ship, targetId: encounter-1 }
+              asteroid:
+                value: { playerName: Pilot, sessionKey: session-1, characterId: c1, shipId: s1, correlationId: 25bf6f98-a26f-4ccb-aa53-ef81259e8303, requestIdentity: { operation: target-scan, entityType: contact, containerId: c1 }, targetType: asteroid, targetId: asteroid-1 }
+      responses:
+        '200':
+          description: target-scan-response
+          content:
+            application/json:
+              schema: { $ref: '../../schemas/communications.schema.json#/definitions/targetScanResponse' }
+              examples:
+                identified:
+                  value:
+                    success: true
+                    message: Scan complete
+                    characterId: c1
+                    shipId: s1
+                    correlationId: 15bf6f98-a26f-4ccb-aa53-ef81259e8303
+                    requestIdentity: { operation: target-scan, entityType: contact, containerId: c1 }
+                    targetType: ship
+                    targetId: encounter-1
+                    distanceKm: 10.64
+                    encounter:
+                      encounterId: encounter-1
+                      shipId: npc-ship-1
+                      ownerType: npc-friendly
+                      label: Unidentified mining ship
+                      model: Mining Skiff
+                      tier: 1
+                      spatial: { solarSystemId: sol, frame: barycentric, positionKm: { x: 399999991, y: 1.4, z: 5.5 }, epochMs: 1790000000000 }
+                      distanceKm: 10.64
+                      saved: false
+                      broadcast: { shipName: "Prospector\u2019s Luck", homePort: Mars Station, destination: Local mining site, npcId: npc-jax, captainName: Jax }
+                asteroid:
+                  value: { success: true, message: Scan complete, characterId: c1, shipId: s1, correlationId: 25bf6f98-a26f-4ccb-aa53-ef81259e8303, requestIdentity: { operation: target-scan, entityType: contact, containerId: c1 }, targetType: asteroid, targetId: asteroid-1, distanceKm: 10 }
+                damaged:
+                  value: { success: false, message: Repair the Sensor Array, reason: scanner-damaged, correlationId: 15bf6f98-a26f-4ccb-aa53-ef81259e8303, requestIdentity: { operation: target-scan, entityType: contact, containerId: c1 } }
+  /socket/contact-add:
+    post:
+      operationId: socketContactAdd
+      tags: [Contact]
+      summary: Save an identified captain once across the fleet
+      x-socket-request-event: contact-add-request
+      x-socket-response-event: contact-add-response
+      description: |
+        Match persisted identification to encounterId and npcId, not the name.
+        No range or mission prerequisite. A changed captain requires a rescan;
+        other broadcast changes do not revoke prior identification. Retries across
+        characters return saved:true. Refresh contact-list and list-missions.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '../../schemas/communications.schema.json#/definitions/contactAddRequest' }
+            example: { playerName: Pilot, sessionKey: session-1, characterId: c1, shipId: s1, correlationId: 35bf6f98-a26f-4ccb-aa53-ef81259e8303, requestIdentity: { operation: contact-add, entityType: contact, containerId: c1 }, encounterId: encounter-1, npcId: npc-jax }
+      responses:
+        '200':
+          description: contact-add-response
+          content:
+            application/json:
+              schema: { $ref: '../../schemas/communications.schema.json#/definitions/contactAddResponse' }
+              examples:
+                saved:
+                  value: { success: true, message: Contact saved, characterId: c1, shipId: s1, correlationId: 35bf6f98-a26f-4ccb-aa53-ef81259e8303, requestIdentity: { operation: contact-add, entityType: contact, containerId: c1 }, npcId: npc-jax, saved: true }
+                notScanned:
+                  value: { success: false, message: Scan this ship first, reason: not-identified, correlationId: 35bf6f98-a26f-4ccb-aa53-ef81259e8303, requestIdentity: { operation: contact-add, entityType: contact, containerId: c1 } }
+  /socket/npc-call:
+    post:
+      operationId: socketNpcCall
+      tags: [Contact]
+      summary: Dial, poll, reply or hang up a simulated portrait call
+      x-socket-request-event: npc-call-request
+      x-socket-response-event: npc-call-response
+      description: |
+        Generate one client UUID callId per dial. Reuse with the same speaker,
+        ship and NPC on retry; never reuse for a new call. Set locale en or it
+        (default en) on dial: the dial locale fixes the dialogue and choice
+        language for the whole call. locale is accepted on poll, reply and
+        hang-up but ignored; mid-call language changes do not change Jax's
+        lines. Read npc-bust by npcId via
+        npc-bust-read-request. Dial rechecks saved, available, progression and
+        positions. Only the assignee may make the required call. An ineligible
+        initial dial returns success:false with a reason (e.g. unavailable,
+        wrong-speaker or out-of-range), no call object and no log entry. If the
+        captain becomes unavailable while connecting, the existing call instead
+        returns success:true with state refused and notice unavailable. Neither
+        outcome advances the mission. Poll every 500 ms even when minimized, also after
+        movement; no push. Recover via poll with the same identifiers from call-log.
+        Loss of polling for 30 s expires active calls as disconnected on next read.
+        Discard stale revisions and all late responses after terminal state.
+
+        Forge samples both positions together (fixed encounter, current stored
+        ship point held until movement), never camera or client coordinates.
+        Same system, inclusive unrounded distanceKm <= 599584.916; oneWaySeconds
+        = distanceKm / 299792.458. Missing position is not zero. No queued
+        messaging beyond range. Only Forge delays both legs in real time.
+        Dial returns connecting; a poll after round trip records answered, then
+        completes jax-first-call once and unlocks m-01. Refresh list-missions.
+        Reply requires answered, matching revision and exactly one choiceId or
+        question. Stale retry: turn-conflict, poll instead. While pending, line
+        is null and choices is []; poll for delivery without adding client delay.
+        Delivery returns answered with the next line, except choiceId goodbye,
+        which returns hung-up with the final line and choices: []. Hang-up before
+        answer cancels; later hang-up preserves completion. Signal loss on
+        recheck returns disconnected with notice. Terminal states cancelled, hung-up,
+        disconnected and refused accept no replies. Use a new ID to retry.
+
+        Authored choices always available when answered. Only welcome.dialogueMode
+        ai-assisted allows one optional 1-240 character question per answered
+        revision, not per call, on nearby station repairs or trust/towing.
+        No tow or game effects. Off-topic: off-topic.
+        Local model processing (3 s timeout) is additional to travel. On model
+        failure, ai-unavailable reason or notice; keep the authored options,
+        no invented reply. Forge retains ordered speaker/NPC turns across calls
+        and restarts, never a fleet transcript. Only the current line is returned.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '../../schemas/communications.schema.json#/definitions/npcCallRequest' }
+            examples:
+              dial:
+                value: { playerName: Pilot, sessionKey: session-1, characterId: c1, shipId: s1, correlationId: 45bf6f98-a26f-4ccb-aa53-ef81259e8303, requestIdentity: { operation: npc-call, entityType: contact, containerId: c1 }, action: dial, npcId: npc-jax, callId: 480b8f5a-7d95-4e77-a5e2-a9b764ffb3bf, locale: en }
+              poll:
+                value: { playerName: Pilot, sessionKey: session-1, characterId: c1, shipId: s1, correlationId: 55bf6f98-a26f-4ccb-aa53-ef81259e8303, requestIdentity: { operation: npc-call, entityType: contact, containerId: c1 }, action: poll, npcId: npc-jax, callId: 480b8f5a-7d95-4e77-a5e2-a9b764ffb3bf }
+              choice:
+                value: { playerName: Pilot, sessionKey: session-1, characterId: c1, shipId: s1, correlationId: 65bf6f98-a26f-4ccb-aa53-ef81259e8303, requestIdentity: { operation: npc-call, entityType: contact, containerId: c1 }, action: reply, npcId: npc-jax, callId: 480b8f5a-7d95-4e77-a5e2-a9b764ffb3bf, revision: 1, choiceId: repairs }
+              typed:
+                value: { playerName: Pilot, sessionKey: session-1, characterId: c1, shipId: s1, correlationId: 75bf6f98-a26f-4ccb-aa53-ef81259e8303, requestIdentity: { operation: npc-call, entityType: contact, containerId: c1 }, action: reply, npcId: npc-jax, callId: 480b8f5a-7d95-4e77-a5e2-a9b764ffb3bf, revision: 1, question: "Should I trust you for a tow?" }
+              hangUp:
+                value: { playerName: Pilot, sessionKey: session-1, characterId: c1, shipId: s1, correlationId: 85bf6f98-a26f-4ccb-aa53-ef81259e8303, requestIdentity: { operation: npc-call, entityType: contact, containerId: c1 }, action: hang-up, npcId: npc-jax, callId: 480b8f5a-7d95-4e77-a5e2-a9b764ffb3bf }
+      responses:
+        '200':
+          description: npc-call-response
+          content:
+            application/json:
+              schema: { $ref: '../../schemas/communications.schema.json#/definitions/npcCallResponse' }
+              examples:
+                answered:
+                  value:
+                    success: true
+                    message: Call updated
+                    characterId: c1
+                    shipId: s1
+                    correlationId: 55bf6f98-a26f-4ccb-aa53-ef81259e8303
+                    requestIdentity: { operation: npc-call, entityType: contact, containerId: c1 }
+                    call:
+                      callId: 480b8f5a-7d95-4e77-a5e2-a9b764ffb3bf
+                      npcId: npc-jax
+                      state: answered
+                      revision: 1
+                      distanceKm: 299792.458
+                      oneWaySeconds: 1
+                      line: Hello! Looks like you might be in a bit of trouble...
+                      choices:
+                        - { choiceId: repairs, text: "Where can I get repairs?" }
+                        - { choiceId: tow, text: "Can I trust you for a tow?" }
+                        - { choiceId: goodbye, text: Goodbye }
+                      notice: null
+                tooFar:
+                  value: { success: false, message: Beyond two light-seconds, reason: out-of-range, correlationId: 45bf6f98-a26f-4ccb-aa53-ef81259e8303, requestIdentity: { operation: npc-call, entityType: contact, containerId: c1 } }
+  /socket/call-log:
+    post:
+      operationId: socketCallLog
+      tags: [Contact]
+      summary: Fleet call log, newest first
+      x-socket-request-event: call-log-request
+      x-socket-response-event: call-log-response
+      description: |
+        One entry per callId retained across restarts, no automatic pruning.
+        offset defaults to 0, limit to 25 (maximum 100). Times are UTC.
+        answeredAt remains null for never-connected calls. Only recover the
+        selected character and ship's connecting, answered or pending calls.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '../../schemas/communications.schema.json#/definitions/callLogRequest' }
+            example: { playerName: Pilot, sessionKey: session-1, characterId: c1, shipId: s1, correlationId: 95bf6f98-a26f-4ccb-aa53-ef81259e8303, requestIdentity: { operation: call-log, entityType: contact, containerId: c1 }, offset: 0, limit: 25 }
+      responses:
+        '200':
+          description: call-log-response
+          content:
+            application/json:
+              schema: { $ref: '../../schemas/communications.schema.json#/definitions/callLogResponse' }
+              examples:
+                recent:
+                  value:
+                    success: true
+                    message: Call log retrieved
+                    characterId: c1
+                    shipId: s1
+                    correlationId: 95bf6f98-a26f-4ccb-aa53-ef81259e8303
+                    requestIdentity: { operation: call-log, entityType: contact, containerId: c1 }
+                    hasMore: false
+                    entries:
+                      - { callId: 480b8f5a-7d95-4e77-a5e2-a9b764ffb3bf, characterId: c1, shipId: s1, speakerName: Pilot, npcId: npc-jax, captainName: Jax, startedAt: '2026-12-22T12:00:00Z', answeredAt: '2026-12-22T12:00:02Z', outcome: hung-up }
+                expiredSession:
+                  value: { success: false, message: Invalid session, reason: invalid-session, correlationId: 95bf6f98-a26f-4ccb-aa53-ef81259e8303, requestIdentity: { operation: call-log, entityType: contact, containerId: c1 } }

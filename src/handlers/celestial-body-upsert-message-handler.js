@@ -372,9 +372,23 @@ class CelestialBodyUpsertMessageHandler {
 
     if (response.success) {
       try {
-        response.celestialBody = await this.context.addOrUpdateCelestialBodyAsync(
-          response.celestialBody
-        );
+        const body = response.celestialBody;
+        const acknowledgement = payload?.requestIdentity?.operation === 'scan-complete';
+        if (acknowledgement || (body.bodyType === 'asteroid' && body.observability.scanState === 'scanned')) {
+          const existing = this.context.databaseService
+            ? await this.context.databaseService.getCelestialBodyById(body.id)
+            : this.context.getCelestialBody(body.id);
+          if ((existing || acknowledgement) && existing?.observability?.scanState !== 'scanned') {
+            response.success = false;
+            response.message = 'Confirm the asteroid scan with target-scan first';
+            delete response.celestialBody;
+          } else if (acknowledgement) {
+            response.celestialBody = this.context.normalizeCelestialBody(existing);
+          }
+        }
+        if (response.success && !acknowledgement) {
+          response.celestialBody = await this.context.addOrUpdateCelestialBodyAsync(body);
+        }
       } catch (error) {
         this.context.log(
           `[celestial-body-upsert-handler] Failed to upsert celestial body: ${error.message}`

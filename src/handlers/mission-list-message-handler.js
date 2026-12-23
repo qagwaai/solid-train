@@ -11,6 +11,7 @@ const {
   normalizeRequestIdentity: normalizeCorrelationRequestIdentity,
 } = require('./correlation-metadata');
 const { attachRequestId } = require('./handler-utils');
+const { firstCallProgress } = require('./context/fleet-encounters');
 
 const MISSION_CATALOG_INDEX = new Map(
   MISSION_CATALOG_IDS.map((missionId, index) => [missionId, index])
@@ -181,7 +182,24 @@ class MissionListMessageHandler {
     }
 
     const statuses = statusValidation.statuses;
-    const missions = await this.context.getMissionsAsync(playerName, characterId);
+    let missions;
+    let firstCall;
+    try {
+      if (this.context.databaseService?.communications) {
+        const current = await this.context.getPlayerAsync(playerName, { strict: true });
+        const speaker = current?.characters.find((entry) => entry.id === characterId);
+        if (!speaker) throw new Error('Speaker unavailable');
+        missions = speaker.missions;
+        firstCall = await firstCallProgress(this.context, current);
+      } else {
+        missions = await this.context.getMissionsAsync(playerName, characterId);
+      }
+    } catch (error) {
+      this.context.log(`[mission-list-handler] Failed to read progress: ${error.message}`);
+      return attachRequestId({
+        success: false, message: 'Mission progress unavailable', playerName, characterId, missions: [],
+      }, payload);
+    }
 
     const invalidPersistedMissions = missions.filter(
       (mission) => !MISSION_STATUS_SET.has(this.context.toNonEmptyString(mission?.status))
@@ -214,6 +232,7 @@ class MissionListMessageHandler {
           message: 'Mission list retrieved successfully',
           playerName: player.playerName,
           characterId,
+          ...(firstCall ? { firstCall } : {}),
           missions: sortedMissions.map((mission) => this.formatMissionForResponse(mission)),
         },
         payload

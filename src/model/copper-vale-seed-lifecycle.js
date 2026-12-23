@@ -4,6 +4,7 @@ const { isDeepStrictEqual } = require('node:util');
 const { MessageHandlerContext } = require('../handlers/message-handler-context');
 const { createSeedMarketPayload } = require('../handlers/context/context-bootstrap-service');
 const { previewCopperValeP4 } = require('./non-sol-p4-preview');
+const { SHIP_MARKET_CATALOG_V1 } = require('./ship-market-catalog');
 const { Market } = require('../db/models');
 const {
   sha256,
@@ -59,7 +60,7 @@ function buildCopperValeSeedPlan(preview = previewCopperValeP4()) {
     log: () => {},
     getCurrentTimestamp: () => preview.epoch,
   });
-  const market = createSeedMarketPayload(context, station, preview.epoch);
+  const market = createSeedMarketPayload(context, station, preview.epoch, SHIP_MARKET_CATALOG_V1);
   const expectedBodies = Object.fromEntries(bodies.map((body) => [body.id, sha256(body)]));
   const hashes = {
     sourceSha256: preview.p3InputSha256,

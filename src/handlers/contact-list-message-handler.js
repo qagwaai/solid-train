@@ -1,6 +1,7 @@
 'use strict';
 
 const { createSchemaValidator } = require('../model/schema-validator');
+const { loadFleet, eligibility } = require('./context/fleet-encounters');
 const requestSchema = require('../../api/schemas/contact-list-request.schema.json');
 const {
   CONTACT_LIST_REQUEST_EVENT,
@@ -10,15 +11,12 @@ const {
   contactListFailure,
 } = require('../model/contact-list');
 
+/** @typedef {{ playerName:string, characterId:string, shipId?:string, correlationId:string, requestIdentity:{containerId:string}, offset?:number, limit?:number, search?:string }} ContactRequest */
+/** @type {import('ajv').ValidateFunction<ContactRequest>} */
 const validateRequest = createSchemaValidator({ allErrors: true }).compile(requestSchema);
 const nameCollator = new Intl.Collator('en', { sensitivity: 'base', numeric: true });
 
 function normalizeSearch(value) {
-  if (typeof value !== 'string') return '';
-  return value.normalize('NFC').trim().replace(/\s+/gu, ' ').toLocaleLowerCase('en-US');
-}
-
-function normalizeName(value) {
   if (typeof value !== 'string') return '';
   return value.normalize('NFC').trim().replace(/\s+/gu, ' ').toLocaleLowerCase('en-US');
 }
@@ -53,36 +51,17 @@ class ContactListMessageHandler {
     }
 
     try {
-      const characters = await this.context.getCharactersAsync(payload.playerName, { strict: true });
-      if (!characters.some((character) => character.id === payload.characterId)) {
+      const fleet = await loadFleet(this.context, payload);
+      if (fleet.reason) {
         return contactListFailure(
           payload,
-          'character-not-found',
-          'Character was not found or is not owned by this player'
+          fleet.reason === 'ship-not-found' ? 'invalid-request' : fleet.reason,
+          'Character or ship is not owned by this player'
         );
       }
 
-      if (!this.context.databaseService?.listCharacterContacts ||
-          !this.context.databaseService?.getSeededNpcOwners) {
-        throw new Error('Character contact storage is unavailable');
-      }
-      if (typeof this.context.databaseService.isCharacterContactIndexReady === 'function' &&
-          !(await this.context.databaseService.isCharacterContactIndexReady())) {
-        throw new Error('Character contact uniqueness index is not ready');
-      }
-
-      const relationships = await this.context.databaseService.listCharacterContacts(
-        payload.characterId
-      );
-      // M1 implementation loads the character's full relationship set and canonical
-      // owner set, then searches/sorts/pages in memory. No hard contact cap is
-      // approved, so this is not a scalable bounded-paging implementation.
-      // Viable future alternatives: indexed relationship collection paging with
-      // normalized name keys, bounded cursor/keyset pagination, or server-side
-      // search over an indexed normalized-name field. The indexes above only
-      // support direct model declaration/readiness checks; they do not currently
-      // change this handler's implementation.
-      const npcIds = [...new Set(relationships.map((entry) => entry.npcId).filter(Boolean))];
+      const relationships = [...fleet.contacts.values()].filter((entry) => entry.saved);
+      const npcIds = relationships.map((entry) => entry.npcId).filter((id) => !fleet.targets.has(id));
       const owners = npcIds.length
         ? await this.context.databaseService.getSeededNpcOwners({ npcIds })
         : [];
@@ -91,17 +70,16 @@ class ContactListMessageHandler {
       const search = normalizeSearch(payload.search);
       const contacts = relationships
         .map((relationship) => {
-          const owner = ownersByNpcId.get(relationship.npcId);
-          if (owner) {
-            const name = this.context.toNonEmptyString(owner.name);
-            if (!name) throw new Error(`NPC ${relationship.npcId} has a blank current name`);
-            return { npcId: relationship.npcId, name, status: 'available' };
-          }
-          const name = this.context.toNonEmptyString(relationship.lastKnownName);
-          if (!name) throw new Error(`NPC ${relationship.npcId} has no retained name`);
-          return { npcId: relationship.npcId, name, status: 'unavailable' };
+          const { npcId } = relationship;
+          const captain = fleet.targets.get(npcId)?.captain;
+          const npc = captain || ownersByNpcId.get(npcId);
+          const name = this.context.toNonEmptyString(npc ? npc.name : relationship.lastKnownName);
+          if (!name) throw new Error(`NPC ${npcId} has no display name`);
+          const signal = eligibility(fleet, npcId);
+          if (!captain && npc) signal.callReason = 'not-callable';
+          return { npcId, name, status: npc ? 'available' : 'unavailable', saved: true, ...signal };
         })
-        .filter((contact) => !search || normalizeName(contact.name).includes(search))
+        .filter((contact) => !search || normalizeSearch(contact.name).includes(search))
         .sort((left, right) =>
           nameCollator.compare(left.name, right.name) ||
           (left.npcId < right.npcId ? -1 : left.npcId > right.npcId ? 1 : 0)
@@ -119,6 +97,7 @@ class ContactListMessageHandler {
             : 'No saved contacts found',
         playerName: this.context.getPlayer(payload.playerName)?.playerName || payload.playerName,
         characterId: payload.characterId,
+        ...(payload.shipId ? { shipId: payload.shipId } : {}),
         correlationId: payload.correlationId,
         requestIdentity: payload.requestIdentity,
         contacts: page,

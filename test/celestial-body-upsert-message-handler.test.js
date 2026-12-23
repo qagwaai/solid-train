@@ -43,6 +43,34 @@ test('CelestialBodyUpsertMessageHandler upserts a celestial body by id', async (
   assert.equal(socket.events[0].eventName, CELESTIAL_BODY_UPSERT_RESPONSE_EVENT);
 });
 
+test('a client upsert cannot bypass target-scan on an existing asteroid', async () => {
+  const context = createTestContext();
+  seedPlayer(context, {
+    playerName: 'ScannerOne', sessionKey: 'session-1',
+    characters: [{ id: 'character-1', characterName: 'RangerOne' }],
+  });
+  const body = createCelestialBody({ id: 'cb-1', createdByCharacterId: 'character-1',
+    observability: { visibility: 'visible', scanState: 'unscanned' } });
+  context.celestialBodiesById.set(body.id, body);
+  const handler = new CelestialBodyUpsertMessageHandler(context);
+  const response = await handler.handle(createMockSocket(), {
+    playerName: 'scannerone', sessionKey: 'session-1',
+    celestialBody: { ...body, observability: { ...body.observability, scanState: 'scanned' } },
+  });
+  assert.equal(response.success, false);
+  assert.match(response.message, /target-scan/);
+  assert.equal(body.observability.scanState, 'unscanned');
+  body.observability.scanState = 'scanned';
+  const confirmed = await handler.handle(createMockSocket(), {
+    playerName: 'scannerone', sessionKey: 'session-1',
+    requestIdentity: { operation: 'scan-complete' },
+    celestialBody: { ...body, composition: { ...body.composition, material: 'Gold' } },
+  });
+  assert.equal(confirmed.success, true);
+  assert.equal(confirmed.celestialBody.composition.material, 'Iron');
+  assert.equal(context.getCelestialBody(body.id).composition.material, 'Iron');
+});
+
 test('CelestialBodyUpsertMessageHandler validates createdByCharacterId', async () => {
   const context = createTestContext();
   seedPlayer(context, {

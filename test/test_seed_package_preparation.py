@@ -110,6 +110,47 @@ class SeedPackageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "digest mismatch"):
             package.verify(output)
 
+    def test_jax_preserves_prior_package_and_unrelated_components(self):
+        active = self.root / "active"
+        active.mkdir()
+        baseline = active / "seed-package-v1.0.4.zip"
+        staging = self.root / "staging"
+        staging.mkdir()
+        output = staging / "seed-package-v1.0.5.zip"
+        built = {
+            "sol": {"epoch": "2000-01-01T12:00:00.000Z", "bodies": [{"id": "sol-sun"}],
+                    "markets": [{"shipListings": [{"itemId": "scavenger-pod", "starterInventory": []}]}]},
+            "npcs": {"busts": [], "owners": [{"npcId": "original"}]},
+        }
+        with mock.patch.object(inspector, "inspect", return_value={
+                "archiveSha256": hashlib.sha256(self.input.read_bytes()).hexdigest()}), \
+                mock.patch.object(package, "verify_plan_hashes", return_value=2), \
+                mock.patch.object(package, "build_components", return_value={
+                    **built, "copperValeSeed": {}, "copperValeDensity": {}, "legacyMarkets": [],
+                    "stars": [], "solarSystems": []}):
+            package.prepare(self.input, baseline, "1.0.4")
+        original = baseline.read_bytes()
+        with self.assertRaises(ValueError):
+            package.add_jax(baseline, active / output.name, "1.0.5")
+        with self.assertRaises(ValueError):
+            package.add_jax(baseline, staging / baseline.name, "1.0.4")
+        result = package.add_jax(baseline, output, "1.0.5")
+        self.assertEqual(result["podListingsUpdated"], 1)
+        self.assertEqual(original, baseline.read_bytes())
+        with self.assertRaises(FileExistsError):
+            package.add_jax(baseline, output, "1.0.5")
+        with zipfile.ZipFile(baseline) as before, zipfile.ZipFile(output) as after:
+            for key, name in package.COMPONENTS.items():
+                if key not in ("sol", "npcs"):
+                    self.assertEqual(before.read(name), after.read(name))
+            npcs = json.loads(after.read(package.COMPONENTS["npcs"]))
+            self.assertEqual(npcs["owners"], built["npcs"]["owners"])
+            self.assertEqual(npcs["busts"][0]["npcId"], "npc-jax")
+            sol = json.loads(after.read(package.COMPONENTS["sol"]))
+            self.assertEqual(sol["bodies"], built["sol"]["bodies"])
+            kit = sol["markets"][0]["shipListings"][0]["starterInventory"]
+            self.assertEqual(kit[0]["itemType"], "transponder")
+
     def test_failed_build_removes_only_new_output(self):
         output = self.root / "seed-package-v1.0.0.zip"
         with mock.patch.object(inspector, "inspect", side_effect=ValueError("broken input")):

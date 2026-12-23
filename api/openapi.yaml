@@ -369,6 +369,16 @@ paths:
     $ref: './openapi/character/openapi.yaml#/paths/~1socket~1character-list'
   /socket/contact-list:
     $ref: './openapi/contact/openapi.yaml#/paths/~1socket~1contact-list'
+  /socket/encounter-list:
+    $ref: './openapi/communications/openapi.yaml#/paths/~1socket~1encounter-list'
+  /socket/target-scan:
+    $ref: './openapi/communications/openapi.yaml#/paths/~1socket~1target-scan'
+  /socket/contact-add:
+    $ref: './openapi/communications/openapi.yaml#/paths/~1socket~1contact-add'
+  /socket/npc-call:
+    $ref: './openapi/communications/openapi.yaml#/paths/~1socket~1npc-call'
+  /socket/call-log:
+    $ref: './openapi/communications/openapi.yaml#/paths/~1socket~1call-log'
   /socket/ship-list:
     $ref: './openapi/ship/openapi.yaml#/paths/~1socket~1ship-list'
   /socket/ship-upsert:

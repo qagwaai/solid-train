@@ -47,6 +47,7 @@ const {
   CONTACT_LIST_RESPONSE_EVENT,
   contactListFailure,
 } = require('../model/contact-list');
+const { communications } = require('./communications-message-handler');
 const { MARKET_BUY_REQUEST_EVENT } = require('../model/market-buy');
 const { MARKET_SELL_REQUEST_EVENT } = require('../model/market-sell');
 const { MARKET_LISTING_CREATE_REQUEST_EVENT } = require('../model/market-listing-create');
@@ -122,6 +123,7 @@ const RESPONSE_CHANNEL_BY_OPERATION = Object.freeze({
   'market-ledger-list': 'market-ledger-list-response',
   'credit-ledger-list': CREDIT_LEDGER_LIST_RESPONSE_EVENT,
   'contact-list': CONTACT_LIST_RESPONSE_EVENT,
+  ...Object.fromEntries(communications.map((entry) => [entry.canonicalOperation, entry.failureResponseEvent])),
   'market-buy': 'market-buy-response',
   'market-sell': 'market-sell-response',
   'market-listing-create': 'market-listing-create-response',
@@ -267,7 +269,15 @@ function validateEmitChannel(entry, eventName, correlationMetadata) {
   );
 }
 
-function logEmit(entry, eventName, correlationMetadata) {
+// Successful npc-call polls repeat every 500 ms; keep them out of the debug stream.
+function emitLogLevel(entry, eventName, requestPayload, responsePayload) {
+  return entry.canonicalOperation === 'npc-call' && requestPayload?.action === 'poll' &&
+    eventName === entry.failureResponseEvent && responsePayload?.success === true
+    ? 'trace'
+    : 'debug';
+}
+
+function logEmit(entry, eventName, correlationMetadata, level = 'debug') {
   const operation = toNonEmptyString(correlationMetadata?.requestIdentity?.operation) || 'unknown';
   const diagnostic = {
     type: 'socket-emit',
@@ -277,10 +287,10 @@ function logEmit(entry, eventName, correlationMetadata) {
     operation,
     correlationId: correlationMetadata.correlationId,
   };
-  socketLogger.debug(`[socket] ${JSON.stringify(diagnostic)}`);
+  socketLogger[level](`[socket] ${JSON.stringify(diagnostic)}`);
 }
 
-function createScopedSocket(entry, socket, correlationMetadata) {
+function createScopedSocket(entry, socket, correlationMetadata, requestPayload) {
   const originalEmit = socket.emit.bind(socket);
 
   return new Proxy(socket, {
@@ -289,7 +299,8 @@ function createScopedSocket(entry, socket, correlationMetadata) {
         return (eventName, responsePayload) => {
           const outboundEventName = resolveOutboundEventName(entry, eventName);
           validateEmitChannel(entry, outboundEventName, correlationMetadata);
-          logEmit(entry, outboundEventName, correlationMetadata);
+          logEmit(entry, outboundEventName, correlationMetadata,
+            emitLogLevel(entry, outboundEventName, requestPayload, responsePayload));
           const echoedPayload = buildEchoPayload(
             entry,
             outboundEventName,
@@ -308,6 +319,7 @@ function createScopedSocket(entry, socket, correlationMetadata) {
 
 // Central table for request-event to handler bindings used by server socket wiring.
 const SOCKET_HANDLER_REGISTRY = [
+  ...communications,
   {
     event: REGISTER_EVENT,
     handlerKey: 'registerMessageHandler',
@@ -620,7 +632,7 @@ function registerSocketHandlers(socket, handlersByKey, context) {
 
     socket.on(entry.event, async (payload) => {
       const correlationMetadata = resolveCorrelationMetadata(entry, payload);
-      const scopedSocket = createScopedSocket(entry, socket, correlationMetadata);
+      const scopedSocket = createScopedSocket(entry, socket, correlationMetadata, payload);
 
       try {
         if (
@@ -678,5 +690,6 @@ function registerSocketHandlers(socket, handlersByKey, context) {
 
 module.exports = {
   SOCKET_HANDLER_REGISTRY,
+  emitLogLevel,
   registerSocketHandlers,
 };

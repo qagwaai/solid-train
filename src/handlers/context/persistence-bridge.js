@@ -3,7 +3,7 @@
 const { revokeNavigationPlacements } = require('./navigation-state-service');
 const { preserveNavigationPlacements } = require('../../model/navigation-placement');
 
-const { isCanonicalMissionStatus, MISSION_STATUS_VALUES } = require('../../model/mission');
+const { isCanonicalMissionStatus, MISSION_STATUS_VALUES, assignFirstCall } = require('../../model/mission');
 
 /**
  * Resolve player from DB when available, then hydrate in-memory cache.
@@ -90,6 +90,9 @@ async function addStarterCharacterAsync(ctx, playerName, characterData) {
     databaseService.addStarterCharacter(playerName, character)
   );
   if (ctx.databaseService && !result) throw new Error('Character storage returned no player');
+  const player = ctx.getPlayer(playerName);
+  const { epochMs, positionKm } = character.ships[0].spatial;
+  player.encounterOrigin ??= result?.encounterOrigin || { id: character.id, epochMs, ...positionKm };
 
   const normalizedPlayerName = ctx.normalizePlayerName(playerName);
   const characters = ctx.getCharacters(normalizedPlayerName);
@@ -300,6 +303,15 @@ async function addOrUpdateMissionAsync(ctx, playerName, characterId, missionData
   } else {
     character.missions.push(missionData);
   }
+  if (missionData.missionId === 'first-target' && status === 'completed') {
+    const player = ctx.getPlayer(playerName);
+    if (result?.firstCall) {
+      player.firstCall = result.firstCall;
+      ctx.cacheCharacters(playerName, result.characters);
+    } else if (!ctx.databaseService) {
+      assignFirstCall(player, character, missionData.updatedAt);
+    }
+  }
 }
 
 async function getMissionsAsync(ctx, playerName, characterId, options = {}) {
@@ -337,11 +349,16 @@ async function ensurePlayerLoadedAsync(ctx, playerName) {
   }
 
   let player = ctx.getPlayer(normalizedPlayerName);
-  if (player || !ctx.databaseService) {
+  if (!ctx.databaseService || (player && ctx.charactersByPlayer.has(normalizedPlayerName))) {
     return player;
   }
 
-  await getPlayerAsync(ctx, normalizedPlayerName);
+  // After a restart a still-valid session reaches handlers before login or character-list,
+  // so hydrate the persisted roster once. An existing cached roster is never replaced.
+  const loaded = await getPlayerAsync(ctx, normalizedPlayerName);
+  if (loaded && !ctx.charactersByPlayer.has(normalizedPlayerName)) {
+    ctx.cacheCharacters(normalizedPlayerName, Array.isArray(loaded.characters) ? loaded.characters : []);
+  }
   player = ctx.getPlayer(normalizedPlayerName);
   return player;
 }

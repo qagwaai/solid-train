@@ -269,14 +269,12 @@ test('LaunchItemMessageHandler resolves expendable dart launch against a celesti
   assert.equal(target.debris.length, 1);
   assert.equal(target.debris[0].itemType, 'iron');
 
-  const missions = context.getCharacters('pilotone')[0].missions;
-  const starterMission = missions.find((mission) => mission.missionId === 'first-target');
-  assert.ok(starterMission);
-  assert.equal(starterMission.status, 'completed');
-  assert.ok(Array.isArray(response.missionProgression.unlockedMissionIds));
-  assert.ok(response.missionProgression.unlockedMissionIds.includes('m-01'));
-  assert.ok(response.missionProgression.unlockedMissionIds.includes('sq-02'));
-  assert.ok(response.missionProgression.unlockedMissionIds.includes('sq-03'));
+  const missions = context.getCharacters('pilotone')[0].missions || [];
+  // Launch must not complete first-target or assign Jax; only the repaired Pod can.
+  assert.ok(!missions.some((m) => m.missionId === 'first-target' && m.status === 'completed'));
+  assert.ok(!missions.some((m) => ['jax-first-call', 'm-01'].includes(m.missionId)));
+  assert.equal(context.getPlayer('pilotone').firstCall, undefined);
+  assert.equal('missionProgression' in response, false);
 
   assert.equal(socket.events[0].eventName, LAUNCH_ITEM_RESPONSE_EVENT);
 });

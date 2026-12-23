@@ -77,6 +77,10 @@ test('CharacterAddMessageHandler adds a character and emits response', async () 
             itemType: 'sensor-array',
           },
           {
+            itemId: 'player-1-ship-1-starter-transponder',
+            itemType: 'transponder',
+          },
+          {
             itemId: 'player-1-ship-1-starter-power-distribution-bus',
             itemType: 'power-distribution-bus',
           },
@@ -150,6 +154,11 @@ test('CharacterAddMessageHandler adds a character and emits response', async () 
     launchable: true,
     quantity: 1,
   });
+  for (const type of ['sensor-array', 'transponder']) {
+    const item = context.getItem(`player-1-ship-1-starter-${type}`);
+    assert.equal(item.tier, 1);
+    assert.equal(item.damageStatus, 'intact');
+  }
   assert.deepEqual(context.getItem('player-1-ship-1-starter-propulsion-manifold'), {
     id: 'player-1-ship-1-starter-propulsion-manifold',
     itemType: 'propulsion-manifold',

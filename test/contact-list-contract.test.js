@@ -45,8 +45,10 @@ function success(overrides = {}) {
       clientTag: 'preserve me',
     },
     contacts: [
-      { npcId: 'npc-elias-fujimoto', name: 'Elias Fujimoto', status: 'available' },
-      { npcId: 'npc-sal-rosenwood', name: 'Sal Rosenwood', status: 'unavailable' },
+      { npcId: 'npc-elias-fujimoto', name: 'Elias Fujimoto', status: 'available',
+        saved: true, callable: false, callReason: 'not-callable', distanceKm: null, oneWaySeconds: null },
+      { npcId: 'npc-sal-rosenwood', name: 'Sal Rosenwood', status: 'unavailable',
+        saved: true, callable: false, callReason: 'unavailable', distanceKm: null, oneWaySeconds: null },
     ],
     relationshipCount: 2,
     total: 2,
@@ -136,14 +138,14 @@ test('contact names reject whitespace-only values and valid names remain accepte
   invalid(
     validateResponse,
     success({
-      contacts: [{ npcId: 'npc-1', name: '   ', status: 'available' }],
+      contacts: [{ ...success().contacts[0], name: '   ' }],
     })
   );
 
   valid(
     validateResponse,
     success({
-      contacts: [{ npcId: 'npc-1', name: 'José 2.0', status: 'unavailable' }],
+      contacts: [{ ...success().contacts[1], name: 'José 2.0' }],
       relationshipCount: 1,
     })
   );

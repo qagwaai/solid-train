@@ -68,6 +68,7 @@ const {
 const { MarketLedgerListMessageHandler } = require('./handlers/market-ledger-list-message-handler');
 const { CreditLedgerListMessageHandler } = require('./handlers/credit-ledger-list-message-handler');
 const { ContactListMessageHandler } = require('./handlers/contact-list-message-handler');
+const { communicationHandlers } = require('./handlers/communications-message-handler');
 const { MarketBuyMessageHandler } = require('./handlers/market-buy-message-handler');
 const { MarketSellMessageHandler } = require('./handlers/market-sell-message-handler');
 const {
@@ -112,6 +113,44 @@ function resolvePort(value = process.env.PORT) {
   }
 
   return parsed;
+}
+
+async function probeChatModel(baseUrl, logger) {
+  const signal = AbortSignal.timeout(1500);
+  let payload;
+  try {
+    const response = await fetch(new URL('/api/v1/models', baseUrl), {
+      signal,
+      redirect: 'error',
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`HTTP ${response.status}`);
+    }
+    payload = await response.json();
+  } catch (error) {
+    const reason = signal.aborted ? 'timeout' : error.message;
+    logger.warn(`[lm-studio] Model check failed (${reason}); dialogueMode=authored-only`);
+    return null;
+  }
+
+  if (!Array.isArray(payload?.models)) {
+    logger.warn('[lm-studio] Invalid model list; dialogueMode=authored-only');
+    return null;
+  }
+  // The OpenAI-compatible catalog also lists downloaded but unloaded models.
+  for (const model of payload.models) {
+    if (model?.type !== 'llm' || !Array.isArray(model.loaded_instances)) continue;
+    const instance = model.loaded_instances.find(
+      (entry) => typeof entry?.id === 'string' && entry.id.trim()
+    );
+    if (instance) {
+      logger.info('[lm-studio] Loaded chat model found; dialogueMode=ai-assisted');
+      return instance.id;
+    }
+  }
+  logger.info('[lm-studio] No loaded chat model; dialogueMode=authored-only');
+  return null;
 }
 
 /**
@@ -196,6 +235,7 @@ function createServer(options = {}) {
   const marketLedgerListMessageHandler = new MarketLedgerListMessageHandler(messageHandlerContext);
   const creditLedgerListMessageHandler = new CreditLedgerListMessageHandler(messageHandlerContext);
   const contactListMessageHandler = new ContactListMessageHandler(messageHandlerContext);
+  const communications = communicationHandlers(messageHandlerContext);
   const marketBuyMessageHandler = new MarketBuyMessageHandler(messageHandlerContext);
   const marketSellMessageHandler = new MarketSellMessageHandler(messageHandlerContext);
   const marketListingCreateMessageHandler = new MarketListingCreateMessageHandler(
@@ -293,6 +333,7 @@ function createServer(options = {}) {
     socket.emit('welcome', {
       id: socket.id,
       message: 'Connected to Stellar Socket.IO server',
+      dialogueMode: messageHandlerContext.chatModelId ? 'ai-assisted' : 'authored-only',
     });
 
     socket.on('message', (payload) => {
@@ -339,6 +380,7 @@ function createServer(options = {}) {
         marketLedgerListMessageHandler,
         creditLedgerListMessageHandler,
         contactListMessageHandler,
+        ...communications,
         marketBuyMessageHandler,
         marketSellMessageHandler,
         marketListingCreateMessageHandler,
@@ -366,7 +408,7 @@ function createServer(options = {}) {
  * Start the server after MongoDB and versioned seeding are ready.
  * @param {{ port?: string, host?: string, logger?: Object, logLevel?: string,
  *   mongoConnection?: Object, databaseService?: Object, createSeedRepository?: Function,
- *   coordinateSeeds?: Function, seedDirectory?: string }} [options]
+ *   coordinateSeeds?: Function, seedDirectory?: string, lmStudioBaseUrl?: string }} [options]
  * @returns {Promise<{ port: number, server: import('node:http').Server, io: import('socket.io').Server, shutdown: Function, mongoConnection: Object, databaseService: Object|null, messageHandlerContext: Object }>}
  */
 async function startServer(options = {}) {
@@ -405,7 +447,11 @@ async function startServer(options = {}) {
     messageHandlerContext.versionedSeeding = true;
     messageHandlerContext.committedSeedModelEvidence = seedResult.navigationEvidence;
     messageHandlerContext.gameClock.databaseService = databaseService;
-    await messageHandlerContext.gameClock.initializeAsync(databaseService);
+    const [, chatModelId] = await Promise.all([
+      messageHandlerContext.gameClock.initializeAsync(databaseService),
+      probeChatModel(options.lmStudioBaseUrl ?? 'http://127.0.0.1:1234', logger),
+    ]);
+    messageHandlerContext.chatModelId = chatModelId;
   } catch (error) {
     if (created) created.io.close();
     if (mongoConnection.getConnectionStatus()) {

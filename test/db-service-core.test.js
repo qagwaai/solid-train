@@ -4,6 +4,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { DatabaseService } = require('../src/db/service');
 const { CelestialBody, GameStateDocument, Item, Player } = require('../src/db/models');
+const { createShip } = require('../test-support/message-handler-test-helpers');
+const { FirstCallRequiredError } = require('../src/model/character-delete');
 
 test('clock checkpoint returns the updated value without deprecated Mongoose options', async () => {
   const service = new DatabaseService();
@@ -100,6 +102,62 @@ test('DatabaseService add/get/delete character short-circuits invalid playerName
     Player.findOneAndUpdate = originalFindOneAndUpdate;
     Player.findOne = originalFindOne;
   }
+});
+
+test('the first starter fixes the account origin even if another character completes First Target', async (t) => {
+  const service = new DatabaseService();
+  const player = new Player({
+    playerId: 'p1', playerName: 'Pilot', playerNameNormalized: 'pilot',
+    email: 'pilot@example.invalid', password: 'test-only', __v: 0,
+  }).toObject();
+  t.mock.method(Player.collection, 'findOneAndUpdate', async (filter, update) => {
+    if (filter.encounterOrigin?.$exists === false && player.encounterOrigin) return null;
+    Object.assign(player, update.$set);
+    player.characters.push(update.$push.characters);
+    player.__v += update.$inc.__v;
+    return player;
+  });
+  for (const [id, x] of [['one', 14], ['two', 500]]) {
+    const ship = createShip({ id: `ship-${id}`, spatial: { positionKm: { x, y: 1, z: 2 } } });
+    const saved = await service.addStarterCharacter('Pilot', {
+      id, characterName: id, createdAt: ship.createdAt, ships: [ship],
+      missions: [{ missionId: 'first-target', status: 'active' }],
+    });
+    assert.deepEqual(saved.encounterOrigin, { id: 'one', epochMs: ship.spatial.epochMs, x: 14, y: 1, z: 2 });
+  }
+  const stored = Player.hydrate(player);
+  t.mock.method(Player, 'findOne', async () => stored);
+  const writes = t.mock.method(Player.collection, 'updateOne', async (filter, update) => {
+    assert.equal(filter.__v, stored.__v);
+    assert.equal(update.$inc.__v, 1);
+    return { acknowledged: true, matchedCount: 1 };
+  });
+  const updatedAt = '2026-04-17T00:00:00.000Z';
+  for (const id of ['two', 'two', 'one']) {
+    await service.addOrUpdateMission('Pilot', id, { missionId: 'first-target', status: 'completed', updatedAt });
+  }
+  assert.equal(stored.firstCall.assigneeCharacterId, 'two');
+  const missions = () => stored.characters.flatMap((character) => character.missions);
+  assert.equal(missions().filter((row) => row.missionId === 'jax-first-call').length, 1);
+  assert.ok(!missions().some((row) => row.missionId === 'm-01'));
+  const answer = { playerId: 'p1', characterId: 'two', callId: 'answer', answeredAt: new Date(updatedAt) };
+  await service.communications.completeFirstCall(answer);
+  await service.communications.completeFirstCall({ ...answer, callId: 'another' });
+  assert.equal(stored.firstCall.callId, 'answer');
+  assert.equal(missions().filter((row) => row.missionId === 'm-01').length, 2);
+  assert.equal(writes.mock.callCount(), 4);
+});
+
+test('an assignment racing deletion still blocks removal with an explanatory error', async (t) => {
+  const service = new DatabaseService();
+  const player = { characters: [{ id: 'assigned' }] };
+  t.mock.method(Player.collection, 'findOne', async () => player);
+  t.mock.method(Player.collection, 'findOneAndUpdate', async (filter) => {
+    player.firstCall = { assigneeCharacterId: 'assigned', completed: false };
+    assert.deepEqual(filter.$nor, [{ 'firstCall.assigneeCharacterId': 'assigned', 'firstCall.completed': false }]);
+    return null;
+  });
+  await assert.rejects(service.deleteCharacter('Pilot', 'assigned'), FirstCallRequiredError);
 });
 
 test('DatabaseService item methods handle empty inputs and basic queries', async () => {

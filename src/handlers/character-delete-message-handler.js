@@ -1,6 +1,6 @@
 'use strict';
 
-const { CHARACTER_DELETE_RESPONSE_EVENT } = require('../model/character-delete');
+const { CHARACTER_DELETE_RESPONSE_EVENT, FirstCallRequiredError } = require('../model/character-delete');
 
 class CharacterDeleteMessageHandler {
   /**
@@ -71,13 +71,22 @@ class CharacterDeleteMessageHandler {
 
     if (response.success) {
       try {
+        const player = await this.context.getPlayerAsync(response.playerName, { strict: true });
+        if (player?.firstCall?.assigneeCharacterId === response.characterId && !player.firstCall.completed) {
+          throw new FirstCallRequiredError();
+        }
         await this.context.deleteCharacterAsync(payload?.playerName, payload?.characterId);
         // Keep game membership state in sync with persisted character deletion.
         this.context.detachCharacterFromGame(payload?.playerName, payload?.characterId);
       } catch (error) {
         this.context.log(`[character-delete-handler] Failed to delete character: ${error.message}`);
         response.success = false;
-        response.message = 'Failed to delete character: database error';
+        if (error instanceof FirstCallRequiredError) {
+          response.message = error.message;
+          response.reason = 'first-call-required';
+        } else {
+          response.message = 'Failed to delete character: database error';
+        }
       }
     }
 

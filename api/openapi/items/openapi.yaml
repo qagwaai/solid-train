@@ -113,7 +113,8 @@ paths:
         server-authoritative subsystem backfill behavior as `ship-list`.
         When persisted rows are missing, these items are included in the response:
         - `propulsion-manifold`
-        - `sensor-array`
+        - `sensor-array` (intact Tier 1, 100 km)
+        - `transponder` (intact; outgoing identification only)
         - `power-distribution-bus`
         - `ship-tractor-beam`
 
@@ -179,12 +180,26 @@ paths:
                       - id: ship-1-starter-sensor-array
                         itemType: sensor-array
                         displayName: Sensor Array
+                        tier: 1
                         launchable: false
                         state: contained
-                        damageStatus: damaged
+                        damageStatus: intact
                         container:
                           containerType: ship
                           containerId: ship-1
+                        owningPlayerId: player-cold-boot
+                        owningCharacterId: character-1
+                        spatial: null
+                        createdAt: '2026-04-17T00:00:00.000Z'
+                        updatedAt: '2026-04-17T00:00:00.000Z'
+                      - id: ship-1-starter-transponder
+                        itemType: transponder
+                        displayName: Transponder
+                        tier: 1
+                        launchable: false
+                        state: contained
+                        damageStatus: intact
+                        container: { containerType: ship, containerId: ship-1 }
                         owningPlayerId: player-cold-boot
                         owningCharacterId: character-1
                         spatial: null

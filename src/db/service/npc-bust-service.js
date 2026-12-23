@@ -7,6 +7,9 @@ async function upsertNpcBust(ctx, NpcBust, npcId, deterministicSeed, descriptor,
       return null;
     }
 
+    if (await NpcBust.exists({ npcId: normalizedNpcId, captain: { $exists: true } })) {
+      throw new Error('Captain portraits are seed-managed');
+    }
     const record = await NpcBust.findOneAndUpdate(
       { npcId: normalizedNpcId },
       {

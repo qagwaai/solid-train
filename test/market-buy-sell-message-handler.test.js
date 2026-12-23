@@ -437,7 +437,7 @@ test('MarketBuyMessageHandler buys seeded Scavenger Pod and includes starter inv
   assert.equal(response.transaction.itemId, 'scavenger-pod');
   assert.ok(response.transaction.purchasedShip);
   assert.equal(response.transaction.purchasedShip.model, 'Scavenger Pod');
-  assert.equal(response.transaction.purchasedShip.inventory.length, 5);
+  assert.equal(response.transaction.purchasedShip.inventory.length, 6);
 
   const character = context.findCharacter('MarketPilot', 'character-1');
   assert.equal(character.ships.length, 1);
@@ -450,7 +450,8 @@ test('MarketBuyMessageHandler buys seeded Scavenger Pod and includes starter inv
       shipInventoryItemIds.has(item.id) &&
       item.state === 'contained'
   );
-  assert.equal(starterItems.length, 5);
+  assert.equal(starterItems.length, 6);
+  assert.equal(starterItems.find((item) => item.itemType === 'transponder').damageStatus, 'intact');
 
   const drones = starterItems.find((item) => item.itemType === 'expendable-dart-drone');
   assert.ok(drones);

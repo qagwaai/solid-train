@@ -301,6 +301,9 @@ paths:
         - `celestialBody.surfaceArchetype` is required and identifies canonical appearance inputs; body `id` is durable appearance-generator identity.
         - Optional catalog fields including `planetType`, `orbitalElements`, `physicalCatalog`, and `visualization` are persisted and returned.
         - `celestialBody.observability` is required.
+        - Upsert alone cannot mark an existing unscanned asteroid as scanned.
+          Use `target-scan` first. A `scan-complete` acknowledgement returns
+          the confirmed body without replacing its position or resources.
         - `celestialBody.bodyType` and `state` are explicit required values, never inferred.
         - Body/archetype pairs follow the shared CelestialClassification schema.
         - `orbitalElements` is null or complete typed elliptic elements; angular values

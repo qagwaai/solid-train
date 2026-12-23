@@ -64,6 +64,30 @@ function createNpcBustModelArtifacts({ mongoose }) {
   );
 
   const npcBustSchema = new mongoose.Schema({
+    captain: {
+      type: new mongoose.Schema({
+        name: { type: String, required: true },
+        role: { type: String, required: true },
+        solarSystemId: { type: String, required: true, enum: ['sol'] },
+        ownerType: { type: String, required: true, enum: ['npc-friendly'] },
+        label: { type: String, required: true },
+        model: { type: String, required: true },
+        tier: { type: Number, required: true, min: 1 },
+        offsetKm: {
+          x: { type: Number, required: true },
+          y: { type: Number, required: true },
+          z: { type: Number, required: true },
+        },
+        shipName: { type: String, required: true },
+        homePort: { type: String, required: true },
+        destination: { type: String, required: true },
+        transponder: {
+          itemType: { type: String, enum: ['transponder'] },
+          damageStatus: { type: String, enum: ['intact', 'damaged', 'disabled', 'destroyed'] },
+        },
+      }, { _id: false }),
+      default: undefined,
+    },
     npcId: {
       type: String,
       required: true,

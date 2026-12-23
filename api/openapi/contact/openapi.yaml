@@ -9,7 +9,7 @@ tags:
 paths:
   /socket/contact-list:
     post:
-      summary: List one owned character's saved NPC contacts
+      summary: List saved fleet contacts with speaker-specific call eligibility
       x-socket-request-event: contact-list-request
       x-socket-response-event: contact-list-response
       description: |
@@ -25,18 +25,22 @@ paths:
           `limit`, and `hasMore`, and distinguish successful no-match lists from
           failures.
 
-        New Contacts M1 behavior:
-        - `characterId` selects exactly one owned character; M1 UI supplies the
-          active character and no account-level or ship-level contact list.
-        - Only relationships saved for that character are returned. This operation
-          does not infer contacts from NPC market ownership, ships, nearby encounters,
-          scans, or the global NPC population.
-        - Search and paging operate over the character's complete saved relationship
+        Fleet behavior:
+        - `characterId` is the speaker, not the address book owner. Supply their
+          active `shipId` for call eligibility. Without it callReason is ship-required
+          for otherwise callable captains. Only enable Video Call for callable:true.
+          Unknown or unowned ships cannot authorize calls. Recheck on dial.
+        - Only saved fleet relationships are returned. Use contact-add after a
+          verified scan. All owned characters share the same saved NPCs. A saved
+          contact can be unavailable, available but locked, or callable. Distances
+          and one-way seconds are nullable. Beyond 599584.916 km, explain the
+          two-light-second limit; asynchronous messaging is forthcoming, not queued.
+        - Search and paging operate over the account's complete saved relationship
           set, not only the returned page.
         - `relationshipCount` is the complete relationship count before search.
           `total` is the number of relationships matching `search` before paging.
           `relationshipCount: 0` means no contacts. `relationshipCount > 0` and
-          `total: 0` means the character has contacts but none match the search.
+          `total: 0` means the fleet has contacts but none match the search.
           Both counts include unavailable relationships. `relationshipCount` is
           independent of search and paging; `total` is search-filtered and
           independent of paging.
@@ -133,7 +137,7 @@ paths:
           `offset: 0` or a valid effective offset, `limit: 100` or a valid effective
           limit, and `hasMore: false`, plus `reason`.
         - Reasons are `invalid-session`, `character-not-found`, `invalid-request`,
-          or `internal-error`. Failure totals are not evidence that the character
+          or `internal-error`. Failure totals are not evidence that the fleet
           has no contacts.
       operationId: socketContactList
       tags:
@@ -146,11 +150,12 @@ paths:
               $ref: '#/components/schemas/ContactListRequest'
             examples:
               populated:
-                summary: Search and page an active owned character's contacts
+                summary: Search fleet contacts from the active speaker's ship
                 value:
                   playerName: PilotOne
                   sessionKey: session-123
                   characterId: character-1
+                  shipId: ship-1
                   correlationId: 05bf6f98-a26f-4ccb-aa53-ef81259e8303
                   requestIdentity:
                     operation: contact-list
@@ -174,25 +179,36 @@ paths:
                     message: Contact list retrieved successfully
                     playerName: PilotOne
                     characterId: character-1
+                    shipId: ship-1
                     correlationId: 05bf6f98-a26f-4ccb-aa53-ef81259e8303
                     requestIdentity:
                       operation: contact-list
                       entityType: contact
                       containerId: character-1
                     contacts:
-                      - npcId: npc-elias-fujimoto
-                        name: Elias Fujimoto
+                      - npcId: npc-jax
+                        name: Jax
                         status: available
+                        saved: true
+                        callable: true
+                        callReason: null
+                        distanceKm: 299792.458
+                        oneWaySeconds: 1
                       - npcId: npc-sal-rosenwood
                         name: Sal Rosenwood
                         status: unavailable
+                        saved: true
+                        callable: false
+                        callReason: unavailable
+                        distanceKm: null
+                        oneWaySeconds: null
                     relationshipCount: 2
                     total: 2
                     offset: 0
                     limit: 100
                     hasMore: false
                 empty:
-                  summary: Character owns no saved relationships
+                  summary: Fleet owns no saved relationships
                   value:
                     success: true
                     message: No saved contacts found

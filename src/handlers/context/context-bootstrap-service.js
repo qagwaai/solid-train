@@ -72,7 +72,7 @@ function seedDefaultNpcs(ctx) {
   }
 }
 
-function createSeedMarketPayload(ctx, seedMarket, timestamp) {
+function createSeedMarketPayload(ctx, seedMarket, timestamp, shipCatalog = undefined) {
   const source = ctx.toPlainObject(seedMarket) || {};
   const siteType = ctx.inferMarketSiteType(source);
   const siteName = ctx.toNonEmptyString(source.siteName) || ctx.toNonEmptyString(source.marketName);
@@ -95,7 +95,7 @@ function createSeedMarketPayload(ctx, seedMarket, timestamp) {
       normalizers.getDefaultInventoryEntry(catalogEntry)
     ),
     ledger: [],
-    shipListings: buildDefaultShipListings(timestamp),
+    shipListings: buildDefaultShipListings(timestamp, shipCatalog),
   };
 }
 

@@ -51,7 +51,13 @@ paths:
       summary: welcome
       operationId: socketWelcome
       tags: [Realtime]
-      description: Event emitted automatically by the server when a socket connects.
+      x-socket-response-event: welcome
+      description: |
+        Forge emits `welcome` automatically on every Socket.IO connection and
+        reconnection. No client request is needed. Replace the previous connection's
+        dialogue mode with the required `dialogueMode` from this event.
+        Authored replies remain available in both modes. Show the optional
+        free-text question field only in `ai-assisted` mode.
       responses:
         '200':
           description: welcome event payload
@@ -59,6 +65,17 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/WelcomeEvent'
+              examples:
+                authoredOnly:
+                  value:
+                    id: socket-1
+                    message: Connected to Stellar Socket.IO server
+                    dialogueMode: authored-only
+                aiAssisted:
+                  value:
+                    id: socket-2
+                    message: Connected to Stellar Socket.IO server
+                    dialogueMode: ai-assisted
 
   /socket/invalid-session:
     get:

@@ -13,6 +13,7 @@ const { createStarModelArtifacts } = require('./models/star-model');
 const { createSolarSystemModelArtifacts } = require('./models/solar-system-model');
 const { createNpcBustModelArtifacts } = require('./models/npc-bust-model');
 const { createCharacterContactModelArtifacts } = require('./models/character-contact-model');
+const { createCommunicationModels } = require('./models/communications');
 
 const { shipKinematicsSchema, motionStateSchema, spatialStateSchema } =
   createSharedPrimitiveSchemas({ mongoose });
@@ -108,6 +109,7 @@ const { CharacterContact, characterContactSchema } =
   createCharacterContactModelArtifacts({ mongoose });
 
 module.exports = {
+  ...createCommunicationModels(mongoose),
   CelestialBody,
   celestialBodySchema,
   asteroidMaterialProfileSchema,

@@ -13,6 +13,10 @@
   "properties": {
     "success": { "type": "boolean" },
     "message": { "type": "string" },
+    "reason": {
+      "enum": ["first-call-required", "server-managed", "repair-required"],
+      "description": "repair-required: first-target completion was rejected because Forge has no persisted repair of this character's starter Scavenger Pod. Nothing was written or unlocked."
+    },
     "playerName": { "type": "string" },
     "characterId": { "type": "string" },
     "correlationId": {

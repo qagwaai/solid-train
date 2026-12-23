@@ -130,6 +130,14 @@ async function validateSeedComponents(components, progress = () => {}) {
   const busts = new Set();
   for (const bust of list(data.npcs?.busts, 'NPC busts')) {
     uniqueId(busts, bust.npcId, 'NPC bust');
+    if (bust.captain) {
+      const { solarSystemId, offsetKm } = bust.captain;
+      if (!systemIds.has(solarSystemId) || !offsetKm ||
+          !(Math.hypot(offsetKm.x, offsetKm.y, offsetKm.z) <= 100)) {
+        throw new Error(`Invalid starter captain placement: ${bust.npcId}`);
+      }
+      uniqueId(owners, bust.npcId, 'NPC captain');
+    }
     if (!owners.has(bust.npcId)) throw new Error(`NPC bust has no owner: ${bust.npcId}`);
   }
   if (owners.size !== busts.size) throw new Error('NPC owners and busts differ');
