@@ -13,6 +13,7 @@ const { MongoConnection } = require('./db/connection');
 const { DatabaseService } = require('./db/service');
 const { createSeedMongoRepository } = require('./db/service/seed-mongo-repository');
 const { coordinateSeedStartup } = require('./db/service/seed-startup-coordinator');
+const { warmUpChatModel } = require('./model/jax-dialogue');
 const { MessageHandlerContext } = require('./handlers/message-handler-context');
 const { RegisterMessageHandler } = require('./handlers/register-message-handler');
 const { LoginMessageHandler } = require('./handlers/login-message-handler');
@@ -153,6 +154,23 @@ async function probeChatModel(baseUrl, logger) {
   return null;
 }
 
+// Never rejects: dialogue mode and authored fallback are unaffected by the outcome.
+async function warmUpDialogueModel(modelId, baseUrl, logger, options) {
+  logger.info('[lm-studio] Chat model warm-up started');
+  const result = await warmUpChatModel(modelId, { baseUrl, ...options });
+  if (result.ok) {
+    logger.info(`[lm-studio] Chat model warm-up completed in ${result.ms} ms`);
+  } else if (result.reason === 'cancelled') {
+    logger.info('[lm-studio] Chat model warm-up cancelled by shutdown');
+  } else {
+    logger.warn(
+      `[lm-studio] Chat model warm-up failed (${result.reason}) after ${result.ms} ms; ` +
+        'typed questions may fall back to authored replies until the model responds in time'
+    );
+  }
+  return result;
+}
+
 /**
  * Build server dependencies, bind socket handlers, and return runtime objects.
  * @param {{ port?: string, databaseService?: Object|null, initializeContext?: boolean, logger?: Object, logLevel?: string }} [options]
@@ -258,8 +276,9 @@ function createServer(options = {}) {
   const navigationRouteEstimateMessageHandler = new NavigationRouteEstimateMessageHandler(
     messageHandlerContext
   );
-  const navigationRouteEdgeBatchMessageHandler =
-    new NavigationRouteEdgeBatchMessageHandler(messageHandlerContext);
+  const navigationRouteEdgeBatchMessageHandler = new NavigationRouteEdgeBatchMessageHandler(
+    messageHandlerContext
+  );
   const starListMessageHandler = new StarListMessageHandler(messageHandlerContext);
   const starGetMessageHandler = new StarGetMessageHandler(messageHandlerContext);
 
@@ -408,8 +427,9 @@ function createServer(options = {}) {
  * Start the server after MongoDB and versioned seeding are ready.
  * @param {{ port?: string, host?: string, logger?: Object, logLevel?: string,
  *   mongoConnection?: Object, databaseService?: Object, createSeedRepository?: Function,
- *   coordinateSeeds?: Function, seedDirectory?: string, lmStudioBaseUrl?: string }} [options]
- * @returns {Promise<{ port: number, server: import('node:http').Server, io: import('socket.io').Server, shutdown: Function, mongoConnection: Object, databaseService: Object|null, messageHandlerContext: Object }>}
+ *   coordinateSeeds?: Function, seedDirectory?: string, lmStudioBaseUrl?: string,
+ *   lmStudioWarmUpTimeoutMs?: number }} [options]
+ * @returns {Promise<{ port: number, server: import('node:http').Server, io: import('socket.io').Server, shutdown: Function, chatWarmUp: Promise<Object|null>, mongoConnection: Object, databaseService: Object|null, messageHandlerContext: Object }>}
  */
 async function startServer(options = {}) {
   const logger =
@@ -422,13 +442,17 @@ async function startServer(options = {}) {
   const mongoUri = process.env.MONGODB_URI;
   const seedDirectory = options.seedDirectory || process.env.SEED_PACKAGE_DIRECTORY;
   if (!mongoUri && !options.mongoConnection) throw new Error('MONGODB_URI is required');
-  if (!seedDirectory || !seedDirectory.trim()) throw new Error('SEED_PACKAGE_DIRECTORY is required');
-  const mongoConnection = options.mongoConnection || new MongoConnection({
-    mongoUri: process.env.MONGODB_URI,
-    logger,
-  });
+  if (!seedDirectory || !seedDirectory.trim())
+    throw new Error('SEED_PACKAGE_DIRECTORY is required');
+  const mongoConnection =
+    options.mongoConnection ||
+    new MongoConnection({
+      mongoUri: process.env.MONGODB_URI,
+      logger,
+    });
   let databaseService;
   let created;
+  const lmStudioBaseUrl = options.lmStudioBaseUrl ?? 'http://127.0.0.1:1234';
   try {
     await mongoConnection.connect();
     logger.info('[server] MongoDB connection established');
@@ -438,10 +462,15 @@ async function startServer(options = {}) {
       progress: (message) => logger.info(message),
     });
     const seedResult = await (options.coordinateSeeds || coordinateSeedStartup)({
-      directory: seedDirectory, repository, logger,
+      directory: seedDirectory,
+      repository,
+      logger,
     });
     created = createServer({
-      ...options, databaseService, initializeContext: false, logger,
+      ...options,
+      databaseService,
+      initializeContext: false,
+      logger,
     });
     const { messageHandlerContext } = created;
     messageHandlerContext.versionedSeeding = true;
@@ -449,7 +478,7 @@ async function startServer(options = {}) {
     messageHandlerContext.gameClock.databaseService = databaseService;
     const [, chatModelId] = await Promise.all([
       messageHandlerContext.gameClock.initializeAsync(databaseService),
-      probeChatModel(options.lmStudioBaseUrl ?? 'http://127.0.0.1:1234', logger),
+      probeChatModel(lmStudioBaseUrl, logger),
     ]);
     messageHandlerContext.chatModelId = chatModelId;
   } catch (error) {
@@ -458,7 +487,9 @@ async function startServer(options = {}) {
       try {
         await mongoConnection.disconnect();
       } catch (disconnectError) {
-        logger.error(`[server] Error disconnecting after startup failure: ${disconnectError.message}`);
+        logger.error(
+          `[server] Error disconnecting after startup failure: ${disconnectError.message}`
+        );
       }
     }
     throw error;
@@ -477,7 +508,16 @@ async function startServer(options = {}) {
     server.listen(port, onListening);
   }
 
+  const warmUpController = new AbortController();
+  const chatWarmUp = messageHandlerContext.chatModelId
+    ? warmUpDialogueModel(messageHandlerContext.chatModelId, lmStudioBaseUrl, logger, {
+        timeoutMs: options.lmStudioWarmUpTimeoutMs,
+        signal: warmUpController.signal,
+      })
+    : Promise.resolve(null);
+
   const shutdown = async () => {
+    warmUpController.abort();
     const fallbackTimer = setTimeout(() => {
       logger.error('Graceful shutdown timed out; forcing exit.');
       process.exit(1);
@@ -513,6 +553,7 @@ async function startServer(options = {}) {
     server,
     io,
     shutdown,
+    chatWarmUp,
     mongoConnection,
     databaseService,
     messageHandlerContext,

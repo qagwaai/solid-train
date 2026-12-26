@@ -156,9 +156,12 @@ test('startServer requires a seed package directory before connecting', async ()
   const original = process.env.SEED_PACKAGE_DIRECTORY;
   delete process.env.SEED_PACKAGE_DIRECTORY;
   try {
-    await assert.rejects(startServer({
-      mongoConnection: {},
-    }), /SEED_PACKAGE_DIRECTORY is required/);
+    await assert.rejects(
+      startServer({
+        mongoConnection: {},
+      }),
+      /SEED_PACKAGE_DIRECTORY is required/
+    );
   } finally {
     if (original !== undefined) process.env.SEED_PACKAGE_DIRECTORY = original;
   }
@@ -177,13 +180,23 @@ test('startServer seeds before listening and uses committed package evidence', a
   };
   let connected = false;
   const mongoConnection = {
-    async connect() { connected = true; },
-    getConnectionStatus() { return connected; },
-    async disconnect() { connected = false; },
+    async connect() {
+      connected = true;
+    },
+    getConnectionStatus() {
+      return connected;
+    },
+    async disconnect() {
+      connected = false;
+    },
   };
   const databaseService = {
-    async getNavigationGameClock() { return null; },
-    async putNavigationGameClock(clock) { return clock; },
+    async getNavigationGameClock() {
+      return null;
+    },
+    async putNavigationGameClock(clock) {
+      return clock;
+    },
   };
   const evidence = { status: 'committed' };
   const repository = {};
@@ -257,6 +270,10 @@ for (const { scenario, models, expectedId } of [
     const studio = http.createServer((request, response) => {
       requests.push(`${request.method} ${request.url}`);
       response.writeHead(200, { 'Content-Type': 'application/json' });
+      if (request.method === 'POST') {
+        response.end(JSON.stringify({ choices: [{ message: { content: 'direct' } }] }));
+        return;
+      }
       if (models === undefined) {
         response.write('{"models":');
         return;
@@ -276,8 +293,12 @@ for (const { scenario, models, expectedId } of [
       lmStudioBaseUrl: `http://127.0.0.1:${studio.address().port}`,
       mongoConnection: { async connect() {}, getConnectionStatus: () => false },
       databaseService: {
-        async getNavigationGameClock() { return null; },
-        async putNavigationGameClock(clock) { return clock; },
+        async getNavigationGameClock() {
+          return null;
+        },
+        async putNavigationGameClock(clock) {
+          return clock;
+        },
       },
       seedDirectory: 'unused',
       createSeedRepository: () => ({}),
@@ -301,39 +322,260 @@ for (const { scenario, models, expectedId } of [
         await closeClient(client);
       }
     }
-    assert.deepEqual(requests, ['GET /api/v1/models']);
+    const warmUp = await started.chatWarmUp;
+    assert.equal(warmUp?.ok ?? null, expectedId ? true : null);
+    assert.deepEqual(
+      requests,
+      expectedId ? ['GET /api/v1/models', 'POST /v1/chat/completions'] : ['GET /api/v1/models']
+    );
   });
 }
+
+function captureLogger() {
+  const lines = [];
+  const logger = { minLevel: 'trace', lines };
+  for (const level of ['error', 'warn', 'info', 'debug', 'trace']) {
+    logger[level] = (message) => lines.push(`${level} ${message}`);
+  }
+  logger.log = (message, options = {}) => lines.push(`${options.level || 'info'} ${message}`);
+  return logger;
+}
+
+async function startWithLoadedModel(t, onChat, extra = {}) {
+  const chats = [];
+  const studio = http.createServer((request, response) => {
+    if (request.method === 'GET') {
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(
+        JSON.stringify({ models: [{ type: 'llm', loaded_instances: [{ id: 'local-chat' }] }] })
+      );
+      return;
+    }
+    let body = '';
+    request.on('data', (chunk) => {
+      body += chunk;
+    });
+    request.on('end', () => {
+      chats.push(JSON.parse(body));
+      onChat(response);
+    });
+  });
+  studio.listen(0, '127.0.0.1');
+  await once(studio, 'listening');
+  t.after(() => {
+    studio.close();
+    studio.closeAllConnections();
+  });
+  const logger = captureLogger();
+  const started = await startServer({
+    host: '127.0.0.1',
+    port: String(await getAvailablePort()),
+    logger,
+    lmStudioBaseUrl: `http://127.0.0.1:${studio.address().port}`,
+    mongoConnection: { async connect() {}, getConnectionStatus: () => false },
+    databaseService: {
+      async getNavigationGameClock() {
+        return null;
+      },
+      async putNavigationGameClock(clock) {
+        return clock;
+      },
+    },
+    seedDirectory: 'unused',
+    createSeedRepository: () => ({}),
+    coordinateSeeds: async () => ({ navigationEvidence: { status: 'committed' } }),
+    ...extra,
+  });
+  t.after(() => {
+    process.off('SIGINT', started.shutdown);
+    process.off('SIGTERM', started.shutdown);
+  });
+  return { started, chats, logger };
+}
+
+async function closeStarted(started) {
+  await new Promise((resolve) => started.io.close(resolve));
+}
+
+test(
+  'startServer warms a loaded chat model in the background with a fixed player-free prompt',
+  { timeout: 5000 },
+  async (t) => {
+    let release;
+    const chatArrived = new Promise((resolve) => {
+      release = resolve;
+    });
+    const { started, chats, logger } = await startWithLoadedModel(t, (response) =>
+      release(response)
+    );
+    t.after(() => closeStarted(started));
+    if (!started.server.listening) await once(started.server, 'listening');
+
+    // Startup completed and clients are served while the model has not answered yet.
+    const pending = await chatArrived;
+    let settled = false;
+    started.chatWarmUp.then(() => {
+      settled = true;
+    });
+    const client = connectClient(started.port);
+    try {
+      assert.equal((await waitForEvent(client, 'welcome')).dialogueMode, 'ai-assisted');
+    } finally {
+      await closeClient(client);
+    }
+    assert.equal(settled, false);
+
+    pending.writeHead(200, { 'Content-Type': 'application/json' });
+    pending.end(JSON.stringify({ choices: [{ message: { content: 'careful' } }] }));
+    const result = await started.chatWarmUp;
+    assert.equal(result.ok, true);
+    assert.deepEqual(chats, [
+      {
+        model: 'local-chat',
+        max_tokens: 16,
+        temperature: 0,
+        reasoning_effort: 'none',
+        messages: [
+          {
+            role: 'system',
+            content:
+              'Jax is a friendly miner. Select a tone for station repairs or trust before towing. Answer only careful or direct.',
+          },
+          { role: 'user', content: 'Previous topic: opening. Current topic: repairs.' },
+        ],
+      },
+    ]);
+    assert.equal(started.messageHandlerContext.chatModelId, 'local-chat');
+    assert.ok(
+      logger.lines.some((line) =>
+        /^info \[lm-studio\] Chat model warm-up completed in \d+ ms$/.test(line)
+      )
+    );
+    assert.equal(
+      logger.lines.some((line) => line.startsWith('warn ')),
+      false
+    );
+  }
+);
+
+for (const { scenario, onChat, reason } of [
+  { scenario: 'times out', onChat: () => {}, reason: 'timeout' },
+  {
+    scenario: 'returns an HTTP error',
+    onChat: (response) => {
+      response.writeHead(500);
+      response.end();
+    },
+    reason: 'unusable reply',
+  },
+  {
+    scenario: 'returns an unapproved tone',
+    onChat: (response) => {
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ choices: [{ message: { content: '' } }] }));
+    },
+    reason: 'unusable reply',
+  },
+]) {
+  test(
+    `chat model warm-up that ${scenario} is logged and keeps ai-assisted mode`,
+    { timeout: 5000 },
+    async (t) => {
+      const { started, logger } = await startWithLoadedModel(t, onChat, {
+        lmStudioWarmUpTimeoutMs: 200,
+      });
+      t.after(() => closeStarted(started));
+      const result = await started.chatWarmUp;
+      assert.equal(result.ok, false);
+      assert.equal(result.reason, reason);
+      assert.equal(started.messageHandlerContext.chatModelId, 'local-chat');
+      assert.ok(
+        logger.lines.some((line) =>
+          line.startsWith(`warn [lm-studio] Chat model warm-up failed (${reason}) after `)
+        )
+      );
+    }
+  );
+}
+
+test('shutdown cancels a pending chat model warm-up', { timeout: 5000 }, async (t) => {
+  const originalExit = process.exit;
+  let exited;
+  const exit = new Promise((resolve) => {
+    exited = resolve;
+  });
+  process.exit = (code) => exited(code);
+  t.after(() => {
+    process.exit = originalExit;
+  });
+  let arrived;
+  const chatArrived = new Promise((resolve) => {
+    arrived = resolve;
+  });
+  const { started, logger } = await startWithLoadedModel(t, () => arrived());
+  if (!started.server.listening) await once(started.server, 'listening');
+  await chatArrived;
+
+  await started.shutdown();
+  const result = await started.chatWarmUp;
+  assert.equal(result.reason, 'cancelled');
+  assert.equal(await exit, 0);
+  assert.ok(logger.lines.includes('info [lm-studio] Chat model warm-up cancelled by shutdown'));
+  assert.equal(
+    logger.lines.some((line) => line.includes('warm-up failed')),
+    false
+  );
+});
 
 test('startServer stops and disconnects when seeding fails', async () => {
   let connected = false;
   const mongoConnection = {
-    async connect() { connected = true; },
-    getConnectionStatus() { return connected; },
-    async disconnect() { connected = false; },
+    async connect() {
+      connected = true;
+    },
+    getConnectionStatus() {
+      return connected;
+    },
+    async disconnect() {
+      connected = false;
+    },
   };
-  await assert.rejects(startServer({
-    mongoConnection,
-    databaseService: {},
-    seedDirectory: 'unused',
-    createSeedRepository: () => ({}),
-    coordinateSeeds: async () => { throw new Error('seed failure'); },
-  }), /seed failure/);
+  await assert.rejects(
+    startServer({
+      mongoConnection,
+      databaseService: {},
+      seedDirectory: 'unused',
+      createSeedRepository: () => ({}),
+      coordinateSeeds: async () => {
+        throw new Error('seed failure');
+      },
+    }),
+    /seed failure/
+  );
   assert.equal(connected, false);
 });
 
 test('startServer does not seed or listen when MongoDB connection fails', async () => {
   let seeded = false;
   const mongoConnection = {
-    async connect() { throw new Error('Mongo unavailable'); },
-    getConnectionStatus() { return false; },
+    async connect() {
+      throw new Error('Mongo unavailable');
+    },
+    getConnectionStatus() {
+      return false;
+    },
   };
-  await assert.rejects(startServer({
-    mongoConnection,
-    seedDirectory: 'unused',
-    createSeedRepository: () => ({}),
-    coordinateSeeds: async () => { seeded = true; },
-  }), /Mongo unavailable/);
+  await assert.rejects(
+    startServer({
+      mongoConnection,
+      seedDirectory: 'unused',
+      createSeedRepository: () => ({}),
+      coordinateSeeds: async () => {
+        seeded = true;
+      },
+    }),
+    /Mongo unavailable/
+  );
   assert.equal(seeded, false);
 });
 
@@ -1040,8 +1282,14 @@ test('cold-boot launch-item succeeds for drone id emitted by ship-list-by-owner 
 
     assert.ok(firstTargetMission);
     assert.equal(firstTargetMission.status, 'active');
-    assert.equal(missionList.missions.some((row) => row.missionId === 'jax-first-call'), false);
-    assert.equal(missionList.missions.some((row) => row.missionId === 'm-01'), false);
+    assert.equal(
+      missionList.missions.some((row) => row.missionId === 'jax-first-call'),
+      false
+    );
+    assert.equal(
+      missionList.missions.some((row) => row.missionId === 'm-01'),
+      false
+    );
   } finally {
     await closeClient(client);
     io.close();
@@ -2165,12 +2413,19 @@ test('mission-list integration emits only canonical statuses across completed/ac
       characterId: addCharacter.characterId,
       sessionKey: loginResponse.sessionKey,
       correlationId: 'c8d2a5c4-3b6e-4f0a-9d1e-2b7f8a9c0d11',
-      requestIdentity: { operation: 'ship-upsert', entityType: 'ship', containerId: `${addCharacter.characterId}-ship-1` },
+      requestIdentity: {
+        operation: 'ship-upsert',
+        entityType: 'ship',
+        containerId: `${addCharacter.characterId}-ship-1`,
+      },
       ship: {
         id: `${addCharacter.characterId}-ship-1`,
         damageProfile: {
-          overallStatus: 'intact', summary: 'Fully repaired', origin: 'cold-boot-scripted',
-          updatedAt: '2026-04-17T00:00:00.000Z', systems: [],
+          overallStatus: 'intact',
+          summary: 'Fully repaired',
+          origin: 'cold-boot-scripted',
+          updatedAt: '2026-04-17T00:00:00.000Z',
+          systems: [],
         },
       },
     });
@@ -2204,7 +2459,10 @@ test('mission-list integration emits only canonical statuses across completed/ac
     const firstCalls = missionList.missions.filter((row) => row.missionId === 'jax-first-call');
     assert.equal(firstCalls.length, 1);
     assert.equal(firstCalls[0].status, 'active');
-    assert.equal(missionList.missions.some((row) => row.missionId === 'm-01'), false);
+    assert.equal(
+      missionList.missions.some((row) => row.missionId === 'm-01'),
+      false
+    );
 
     const emittedStatuses = missionList.missions.map((mission) => mission.status);
     const canonicalStatuses = new Set(['available', 'active', 'completed']);
@@ -2763,9 +3021,7 @@ test('game join marks a character as joined in runtime state', async () => {
   const secondList = await secondListPromise;
   assert.equal(secondList.success, true);
   assert.equal(secondList.characters.length, 1);
-  assert.ok(
-    Date.parse(participant.gameLastMessageReceivedAt) >= Date.parse(firstMessageTime)
-  );
+  assert.ok(Date.parse(participant.gameLastMessageReceivedAt) >= Date.parse(firstMessageTime));
 
   await closeClient(client);
   io.close();
