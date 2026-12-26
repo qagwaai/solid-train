@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const cheerio = require('cheerio');
+const { DomUtils, parseDocument } = require('htmlparser2');
 
 const DATA_DIR = path.join(__dirname, '..', 'data');
 const PLANETS_FILE = 'exoplanet-planets.json';
@@ -211,10 +211,10 @@ function parseReferenceAnchor(html) {
   if (!source) {
     return null;
   }
-  const $ = cheerio.load(source, null, false);
-  const anchor = $('a').first();
-  const label = cleanText(anchor.length ? anchor.text() : $.root().text());
-  const href = cleanText(anchor.attr('href'));
+  const document = parseDocument(source);
+  const anchor = DomUtils.getElementsByTagName('a', document.children, true, 1)[0];
+  const label = cleanText(DomUtils.textContent(anchor || document));
+  const href = cleanText(anchor?.attribs?.href);
   if (!href || !label) {
     return null;
   }

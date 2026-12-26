@@ -402,7 +402,7 @@ test('historical and current baselines validate independently and audit provisio
   );
   const resources = collectResources();
   assert.equal(resources.materials.length, 22);
-  assert.equal(resources.crafting.length, 36);
+  assert.equal(resources.crafting.length, 37);
   assert.equal(resources.techNotes.proposedLevels.length, 50);
   assert.equal(
     resources.materials.filter((material) => material.marketCanBuy && material.marketCanSell)

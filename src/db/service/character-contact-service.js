@@ -31,9 +31,7 @@ async function upsertCharacterContact(
     if (!characterId || !npcId || !lastKnownName) return null;
     if (Player && playerName) {
       const normalizedPlayerName = ctx.normalizePlayerName(playerName);
-      const player = await Player.findOne(
-        ctx.buildPlayerNameQuery(normalizedPlayerName)
-      ).lean();
+      const player = await Player.findOne(ctx.buildPlayerNameQuery(normalizedPlayerName)).lean();
       if (
         !player ||
         !Array.isArray(player.characters) ||
@@ -62,42 +60,38 @@ async function upsertCharacterContact(
       ).lean();
     }
 
-    try {
-      const state = await GameStateDocument.findOne({ key: MARKET_OWNER_STATE_KEY }).lean();
-      const rawOwners = Array.isArray(state?.value?.owners) ? state.value.owners : [];
-      const rawOwner = rawOwners.find((owner) => ctx.toNonEmptyString(owner?.npcId) === npcId);
-      let retainedName = lastKnownName;
-      if (rawOwner) {
-        retainedName = ctx.toNonEmptyString(rawOwner.name);
-        if (!retainedName) throw new Error(`NPC ${npcId} has a blank authoritative name`);
-      }
-
-      const nameNormalized = normalizeName(retainedName);
-      const now = new Date();
-      const result = await CharacterContact.findOneAndUpdate(
-        { characterId, npcId },
-        {
-          $set: {
-            characterId,
-            npcId,
-            lastKnownName: retainedName,
-            nameNormalized,
-            nameSortKey: sortKey(retainedName),
-            updatedAt: now,
-          },
-          $setOnInsert: { createdAt: now },
-        },
-        {
-          upsert: true,
-          returnDocument: 'after',
-          setDefaultsOnInsert: true,
-          runValidators: true,
-        }
-      ).lean();
-      return result;
-    } catch (error) {
-      throw error;
+    const state = await GameStateDocument.findOne({ key: MARKET_OWNER_STATE_KEY }).lean();
+    const rawOwners = Array.isArray(state?.value?.owners) ? state.value.owners : [];
+    const rawOwner = rawOwners.find((owner) => ctx.toNonEmptyString(owner?.npcId) === npcId);
+    let retainedName = lastKnownName;
+    if (rawOwner) {
+      retainedName = ctx.toNonEmptyString(rawOwner.name);
+      if (!retainedName) throw new Error(`NPC ${npcId} has a blank authoritative name`);
     }
+
+    const nameNormalized = normalizeName(retainedName);
+    const now = new Date();
+    const result = await CharacterContact.findOneAndUpdate(
+      { characterId, npcId },
+      {
+        $set: {
+          characterId,
+          npcId,
+          lastKnownName: retainedName,
+          nameNormalized,
+          nameSortKey: sortKey(retainedName),
+          updatedAt: now,
+        },
+        $setOnInsert: { createdAt: now },
+      },
+      {
+        upsert: true,
+        returnDocument: 'after',
+        setDefaultsOnInsert: true,
+        runValidators: true,
+      }
+    ).lean();
+    return result;
   } catch (error) {
     ctx.log(`[db-service] Error upserting character contact: ${error.message}`);
     throw error;
@@ -154,23 +148,23 @@ async function updateNpcContactNames(ctx, CharacterContact, npcId, name) {
 }
 
 async function isCharacterContactIndexReady(ctx, CharacterContact) {
-    try {
-      if (!CharacterContact.collection || typeof CharacterContact.collection.indexes !== 'function') {
-        return false;
-      }
-      const indexes = await CharacterContact.collection.indexes();
-      return indexes.some(
-        (index) =>
-          index.unique === true &&
-          index.sparse !== true &&
-          !index.partialFilterExpression &&
-          index.hidden !== true &&
-          JSON.stringify(index.key) === JSON.stringify({ characterId: 1, npcId: 1 })
-      );
-    } catch (error) {
-      ctx.log(`[db-service] Failed to read character contact indexes: ${error.message}`);
+  try {
+    if (!CharacterContact.collection || typeof CharacterContact.collection.indexes !== 'function') {
       return false;
     }
+    const indexes = await CharacterContact.collection.indexes();
+    return indexes.some(
+      (index) =>
+        index.unique === true &&
+        index.sparse !== true &&
+        !index.partialFilterExpression &&
+        index.hidden !== true &&
+        JSON.stringify(index.key) === JSON.stringify({ characterId: 1, npcId: 1 })
+    );
+  } catch (error) {
+    ctx.log(`[db-service] Failed to read character contact indexes: ${error.message}`);
+    return false;
+  }
 }
 
 module.exports = {

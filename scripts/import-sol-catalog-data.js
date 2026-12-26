@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const cheerio = require('cheerio');
+const { DomUtils, parseDocument } = require('htmlparser2');
 
 const DATA_DIR = path.join(__dirname, '..', 'data');
 const MPC_COMETS_URL = 'https://www.minorplanetcenter.net/iau/MPCORB/AllCometEls.txt';
@@ -86,27 +86,21 @@ function retainUnchangedSnapshotDate(previous, next) {
 }
 
 function decodeHtml(value) {
-  return cheerio
-    .load(value)
-    .text()
+  return DomUtils.textContent(parseDocument(String(value)))
     .replace(/\u00a0/g, ' ')
     .trim();
 }
 
 function parseJplSatellites(html) {
-  const $ = cheerio.load(html);
-  const rows = $('tr')
-    .toArray()
+  const document = parseDocument(html);
+  const rows = DomUtils.getElementsByTagName('tr', document.children)
     .map((row) =>
-      $(row)
-        .find('th, td')
-        .map((_, cell) =>
-          $(cell)
-            .text()
+      DomUtils.findAll((node) => node.name === 'th' || node.name === 'td', row.children).map(
+        (cell) =>
+          DomUtils.textContent(cell)
             .replace(/\u00a0/g, ' ')
             .trim()
-        )
-        .get()
+      )
     )
     .filter((row) => row.length >= 20 && /^\d+$/.test(row[0]));
 

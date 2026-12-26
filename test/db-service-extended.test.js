@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { DatabaseService } = require('../src/db/service');
-const { CelestialBody, Item, Player } = require('../src/db/models');
+const { CelestialBody, CharacterContact, Item, Player } = require('../src/db/models');
 
 test('DatabaseService registerPlayer creates and returns normalized player object', async () => {
   const service = new DatabaseService();
@@ -321,6 +321,7 @@ test('DatabaseService clearAllPlayers clears all collections', async () => {
   const originalPlayerDeleteMany = Player.deleteMany;
   const originalCelestialDeleteMany = CelestialBody.deleteMany;
   const originalItemDeleteMany = Item.deleteMany;
+  const originalCharacterContactDeleteMany = CharacterContact.deleteMany;
 
   const calls = [];
   Player.deleteMany = async () => {
@@ -332,13 +333,17 @@ test('DatabaseService clearAllPlayers clears all collections', async () => {
   Item.deleteMany = async () => {
     calls.push('item');
   };
+  CharacterContact.deleteMany = async () => {
+    calls.push('character-contact');
+  };
 
   try {
     await service.clearAllPlayers();
-    assert.deepEqual(calls, ['player', 'celestial', 'item']);
+    assert.deepEqual(calls, ['player', 'celestial', 'item', 'character-contact']);
   } finally {
     Player.deleteMany = originalPlayerDeleteMany;
     CelestialBody.deleteMany = originalCelestialDeleteMany;
     Item.deleteMany = originalItemDeleteMany;
+    CharacterContact.deleteMany = originalCharacterContactDeleteMany;
   }
 });
