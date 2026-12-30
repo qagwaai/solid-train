@@ -4,6 +4,7 @@
 # and data/non-sol-celestial-generation-manifest-v1.json (sourceFiles).
 data/
 reports/
+tools/npc-dialogue-prototype/results-*.md
 docs/system-naming-final-review-2026-11-06.md
 docs/Stellar notes.md
 scripts/lib/exoplanet-crossmatch-calibration.json
