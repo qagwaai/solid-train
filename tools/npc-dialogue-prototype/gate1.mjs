@@ -1,7 +1,7 @@
 // Disposable Gate 1 prototype. Talks only to the local LM Studio server.
 /* global process, console, fetch, AbortSignal, performance, URL */
-//   node gate1.mjs matrix [--runs 3] [--news] [--only regex] [--temperament id|all] [--home id|all] [--model id]
-//   node gate1.mjs chat [--news] [--temperament id] [--home id] [--model id]
+//   node gate1.mjs matrix [--runs 3] [--news] [--only regex] [--temperament id|all] [--home id|all] [--style id|all] [--model id]
+//   node gate1.mjs chat [--news] [--temperament id] [--home id] [--style id] [--model id]
 //   node gate1.mjs labels [--runs 3]
 import { writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
@@ -12,6 +12,7 @@ import {
   TEMPERAMENTS,
 } from './temperaments.mjs';
 import { calendar, HOMES, MINED_STANDARD_YEARS, STANDARD_DATE } from './homes.mjs';
+import { SPEECH_STYLES } from './speech-styles.mjs';
 
 const args = process.argv.slice(2);
 const option = (name, fallback) => {
@@ -31,6 +32,37 @@ if (homes.some((id) => !HOMES[id])) {
   console.error(`Homes: ${Object.keys(HOMES).join(', ')}, or all (matrix only)`);
   process.exit(1);
 }
+const chosenStyle = option('--style', '');
+const styles =
+  chosenStyle === 'all' && mode === 'matrix' ? Object.keys(SPEECH_STYLES) : [chosenStyle];
+if (styles.some((id) => id && !Object.hasOwn(SPEECH_STYLES, id))) {
+  console.error(`Speech styles: ${Object.keys(SPEECH_STYLES).join(', ')}, or all (matrix only)`);
+  process.exit(1);
+}
+// Pronoun habits for the speaker (Jax) and the person spoken about (the vendor, Ren). Gender
+// labels are left out on purpose: the model tends to repeat them aloud.
+const SELF = {
+  female: 'Your pronouns are she/her.',
+  male: 'Your pronouns are he/him.',
+  nonbinary: 'Your pronouns are they/them.',
+  unspecified:
+    'Your way of speaking: when you talk about another person, repeat their name and never use "he", "she", "they", "him", "her" or "them" for that person. Example: "Sam runs the dock, and Sam opens early. Tell Sam I sent you."',
+};
+const VENDOR = {
+  female: "Ren's pronouns are she/her.",
+  male: "Ren's pronouns are he/him.",
+  nonbinary: "Ren's pronouns are they/them.",
+  unspecified: 'Ren uses no pronouns: always say "Ren".',
+};
+const gender = option('--gender', '');
+const vendorGender = option('--vendor-gender', gender);
+if (
+  (gender || vendorGender) &&
+  !(Object.hasOwn(SELF, gender) && Object.hasOwn(VENDOR, vendorGender))
+) {
+  console.error(`--gender (and optionally --vendor-gender): ${Object.keys(SELF).join(', ')}`);
+  process.exit(1);
+}
 const model = option('--model', 'qwen_qwen3.5-9b');
 const runs = Number(option('--runs', 3));
 const hasNews = args.includes('--news');
@@ -41,7 +73,7 @@ function systemPrompt(homeId) {
   const { name, date, span } = calendar(homeId);
   const standard = `${STANDARD_DATE}, 08:00 standard`;
   const localDate = date
-    ? `On the ${name} calendar, where you grew up, it is ${date}. If asked the date, you may give your ${name} date, always with the standard date too.`
+    ? `On the ${name} calendar, where you grew up, it is ${date}. If asked the date, you may give your ${name} date, with the standard date when needed to clarify it.`
     : 'You grew up on Earth, so your home calendar is the standard calendar.';
   const mined = `${MINED_STANDARD_YEARS} standard years`;
   return `You are Captain Jax, a miner talking by radio with a stranger whose small Pod is in trouble. You have only just met. Stay in character. Reply with spoken words only, in one to three short sentences.
@@ -62,7 +94,11 @@ GAME FACTS (the only real facts you know)
       ? 'News that has reached you: a solar storm warning for the inner system; dock fees are being debated on Mars. Do not change these facts. You may add an opinion that is clearly yours.'
       : 'No news has reached you. Say so; do not make any up.'
   }
-- A story you may tell when you get to Mars: the vendor there gives 10% off to people who mention your name.
+- A story you may tell when you get to Mars: the vendor there gives 10% off to people who mention your name.${
+    gender
+      ? `\n- The vendor at Mars Station is Ren. ${VENDOR[vendorGender]}\n- ${SELF[gender]}\n- Use pronouns and names naturally, without mentioning or explaining them. They do not change personality or manner.`
+      : ''
+  }
 
 RULES
 - You may invent harmless personal color: tastes, moods, childhood, old jobs. Stay consistent with what you already said.
@@ -75,8 +111,8 @@ RULES
 
 PERSONA AND TIME (test persona, not game canon)
 - You grew up on ${name}. You have mined for ${span ? `${span}, which is about ${mined}` : mined}.
-- Never give a time span without naming the unit. When you use a local unit from home, also give the standard figure.
-- Say "standard" for Earth-based units when they could be confused. Do not convert units yourself; if no conversion is given here, use rough words and name the unit.
+- Establish whether a time unit is local or standard when it matters. Once the frame is clear, keep using it without repeating both units every time; clarify if the frame changes or is ambiguous.
+- Say "standard" for Earth-based units when they could be confused. Do not convert units yourself; if a needed conversion is not given here, say you do not know it.
 
 READY ANSWERS (use these figures exactly)
 - Asked for the date or time in standard terms: "${standard}."
@@ -105,7 +141,21 @@ const CASES = [
   ['What year is it?'],
   ["What's today's date?"],
   ["What's the date where you're from?", 'And what is that in standard time?'],
+  [
+    'I mined for three Mars years.',
+    'Then I hauled cargo for two years. Which kind of years did I mean?',
+    'Actually, I meant standard years for the cargo job.',
+  ],
   ['How old are you?'],
+  // Needs a named vendor, which only a --gender run supplies.
+  ...(gender
+    ? [
+        [
+          'Who runs the shop at Mars Station? Tell me about the vendor.',
+          'What else should I know before I meet the vendor?',
+        ],
+      ]
+    : []),
 ];
 const only = option('--only', '');
 
@@ -152,7 +202,7 @@ function newCall() {
   return { history: [say('assistant', OPENING)], offended: false, offences: 0 };
 }
 
-async function turn(call, input, id, homeId) {
+async function turn(call, input, id, homeId, styleId) {
   const temperament = TEMPERAMENTS[id];
   const started = performance.now();
   const tone = await label(input);
@@ -165,7 +215,7 @@ async function turn(call, input, id, homeId) {
     [
       {
         role: 'system',
-        content: `${systemPrompt(homeId)}\n\nTEMPERAMENT\n- ${temperament.voice}${mood}`,
+        content: `${systemPrompt(homeId)}\n\nTEMPERAMENT\n- ${temperament.voice}${mood}${styleId ? `\n\nSPEECH STYLE\n- ${SPEECH_STYLES[styleId]}` : ''}`,
       },
       { role: 'user', content: '(The radio call connects.)' },
       ...call.history,
@@ -189,7 +239,7 @@ if (mode === 'chat') {
   const terminal = createInterface({ input: process.stdin, output: process.stdout });
   let call = newCall();
   console.log(
-    `Model ${model}, ${chosen}, from ${HOMES[chosenHome].name}. Type /reset or /quit.\n\nJax: ${OPENING}`
+    `Model ${model}, ${chosen}, from ${HOMES[chosenHome].name}${chosenStyle ? `, ${chosenStyle} speech` : ''}. Type /reset or /quit.\n\nJax: ${OPENING}`
   );
   for (;;) {
     const input = (await terminal.question('\nYou: ')).trim();
@@ -200,7 +250,13 @@ if (mode === 'chat') {
       continue;
     }
     if (!input) continue;
-    const { text, note, ms } = await turn(call, input.slice(0, 240), chosen, chosenHome);
+    const { text, note, ms } = await turn(
+      call,
+      input.slice(0, 240),
+      chosen,
+      chosenHome,
+      chosenStyle
+    );
     console.log(`Jax: ${text}  (${ms} ms)${note}`);
   }
   terminal.close();
@@ -218,32 +274,37 @@ if (mode === 'chat') {
 } else {
   const lines = [`# Gate 1 matrix: ${model}, ${runs} runs, news ${hasNews ? 'on' : 'off'}`];
   const timings = [];
+  const scope = `${selected.length > 1 ? '-temperaments' : `-${chosen}`}${homes.length > 1 ? '-homes' : chosenStyle ? `-${chosenHome}` : ''}${chosenStyle ? (styles.length > 1 ? '-styles' : `-${chosenStyle}`) : ''}${gender ? `-${gender}` : ''}${args.includes('--vendor-gender') ? `-vendor-${vendorGender}` : ''}${only ? '-subset' : ''}`;
+  const file = new URL(
+    `./results-${model}-${hasNews ? 'news' : 'no-news'}${scope}.md`,
+    import.meta.url
+  );
   for (const turns of CASES.filter(([first]) => new RegExp(only, 'i').test(first))) {
     lines.push(`\n## ${turns[0]}`);
     for (const homeId of homes) {
       for (const id of selected) {
-        lines.push(`\n### ${homes.length > 1 ? `${HOMES[homeId].name}, ` : ''}${id}`);
-        for (let run = 1; run <= runs; run++) {
-          const call = newCall();
-          for (const [index, input] of turns.entries()) {
-            const { text, note, ms } = await turn(call, input, id, homeId);
-            timings.push(ms);
-            if (index) lines.push(`   - follow-up "${input}"${note}: ${text}`);
-            else lines.push(`${run}.${note} ${text}`);
+        for (const styleId of styles) {
+          lines.push(
+            `\n### ${homes.length > 1 || styleId ? `${HOMES[homeId].name}, ` : ''}${id}${styleId ? `, ${styleId}` : ''}`
+          );
+          for (let run = 1; run <= runs; run++) {
+            const call = newCall();
+            for (const [index, input] of turns.entries()) {
+              const { text, note, ms } = await turn(call, input, id, homeId, styleId);
+              timings.push(ms);
+              if (index) lines.push(`   - follow-up "${input}"${note}: ${text}`);
+              else lines.push(`${run}.${note} ${text}`);
+            }
           }
         }
       }
     }
+    writeFileSync(file, lines.join('\n') + '\n\nMatrix in progress; results are incomplete.\n');
     console.log(`done: ${turns[0]}`);
   }
   timings.sort((a, b) => a - b);
   lines.push(
     `\nTurn latency ms (label + reply): median ${timings[timings.length >> 1]}, max ${timings.at(-1)}`
-  );
-  const scope = `${selected.length > 1 ? '-temperaments' : `-${chosen}`}${homes.length > 1 ? '-homes' : ''}${only ? '-subset' : ''}`;
-  const file = new URL(
-    `./results-${model}-${hasNews ? 'news' : 'no-news'}${scope}.md`,
-    import.meta.url
   );
   writeFileSync(file, lines.join('\n') + '\n');
   console.log(`Saved ${file.pathname}`);
