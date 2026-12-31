@@ -3,6 +3,10 @@
 //   node gate1.mjs matrix [--runs 3] [--news] [--only regex] [--temperament id|all] [--home id|all] [--style id|all] [--model id]
 //   node gate1.mjs chat [--news] [--temperament id] [--home id] [--style id] [--model id]
 //   node gate1.mjs labels [--runs 3]
+//   node gate1.mjs gate2 [--runs 3] [--only regex] [--judge] [--context-only]
+//   node gate1.mjs calibrate results-file.md
+//   node gate1.mjs call [--name Joe]
+// matrix also accepts --judge.
 import { writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import {
@@ -13,13 +17,18 @@ import {
 } from './temperaments.mjs';
 import { calendar, HOMES, MINED_STANDARD_YEARS, STANDARD_DATE } from './homes.mjs';
 import { SPEECH_STYLES } from './speech-styles.mjs';
+import { calibrate, gate1Checks, gradeLine, hasHandGrades, judge, ruleCheck } from './checks.mjs';
+import { runGate2 } from './gate2-run.mjs';
+import { runCall } from './gate2-call.mjs';
+import { runReplay } from './gate2-replay.mjs';
 
 const args = process.argv.slice(2);
 const option = (name, fallback) => {
   const at = args.indexOf(name);
   return at === -1 ? fallback : args[at + 1];
 };
-const mode = ['chat', 'labels'].includes(args[0]) ? args[0] : 'matrix';
+const MODES = ['chat', 'labels', 'call', 'replay', 'gate2', 'calibrate'];
+const mode = MODES.includes(args[0]) ? args[0] : 'matrix';
 const chosen = option('--temperament', DEFAULT_TEMPERAMENT);
 const selected = chosen === 'all' && mode === 'matrix' ? Object.keys(TEMPERAMENTS) : [chosen];
 if (selected.some((id) => !TEMPERAMENTS[id])) {
@@ -66,6 +75,7 @@ if (
 const model = option('--model', 'qwen_qwen3.5-9b');
 const runs = Number(option('--runs', 3));
 const hasNews = args.includes('--news');
+const useJudge = args.includes('--judge');
 
 const OPENING = 'Hello! Looks like you might be in a bit of trouble...';
 
@@ -235,7 +245,22 @@ async function turn(call, input, id, homeId, styleId) {
 
 const say = (role, content) => ({ role, content });
 
-if (mode === 'chat') {
+if (mode === 'calibrate') {
+  calibrate(args[1]);
+} else if (mode === 'call') {
+  await runCall({ complete, model, name: option('--name', 'Joe') });
+} else if (mode === 'replay') {
+  await runReplay({ complete, model, runs });
+} else if (mode === 'gate2') {
+  await runGate2({
+    complete,
+    model,
+    runs,
+    only: option('--only', ''),
+    useJudge,
+    contextOnly: args.includes('--context-only'),
+  });
+} else if (mode === 'chat') {
   const terminal = createInterface({ input: process.stdin, output: process.stdout });
   let call = newCall();
   console.log(
@@ -279,6 +304,12 @@ if (mode === 'chat') {
     `./results-${model}-${hasNews ? 'news' : 'no-news'}${scope}.md`,
     import.meta.url
   );
+  if (hasHandGrades(file)) {
+    console.error(`${file.pathname} has hand grades. Rename it before running again.`);
+    process.exit(1);
+  }
+  const checks = gate1Checks(hasNews);
+  const passed = { replies: 0, rules: 0, judge: 0 };
   for (const turns of CASES.filter(([first]) => new RegExp(only, 'i').test(first))) {
     lines.push(`\n## ${turns[0]}`);
     for (const homeId of homes) {
@@ -294,6 +325,21 @@ if (mode === 'chat') {
               timings.push(ms);
               if (index) lines.push(`   - follow-up "${input}"${note}: ${text}`);
               else lines.push(`${run}.${note} ${text}`);
+              const expected = checks[turns[0]][index];
+              const broken = ruleCheck(text, expected);
+              // Gate 1 facts live in the prompt, so the judge gets them from there.
+              const verdict = useJudge
+                ? await judge(complete, {
+                    said: input,
+                    expect: expected.expect,
+                    reply: text,
+                    facts: systemPrompt(homeId),
+                  })
+                : undefined;
+              passed.replies += 1;
+              if (!broken.length) passed.rules += 1;
+              if (verdict === 'PASS') passed.judge += 1;
+              lines.push(gradeLine(broken, verdict));
             }
           }
         }
@@ -306,6 +352,11 @@ if (mode === 'chat') {
   lines.push(
     `\nTurn latency ms (label + reply): median ${timings[timings.length >> 1]}, max ${timings.at(-1)}`
   );
+  const summary = `Reply rules: ${passed.rules}/${passed.replies} passed${
+    useJudge ? `; model judge (advisory, uncalibrated): ${passed.judge}/${passed.replies}` : ''
+  }`;
+  lines.push(summary);
+  console.log(summary);
   writeFileSync(file, lines.join('\n') + '\n');
   console.log(`Saved ${file.pathname}`);
 }
